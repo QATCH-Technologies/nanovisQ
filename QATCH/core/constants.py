@@ -64,8 +64,9 @@ class Constants:
     #################
     show_visQ_in_R_builds = False  # set to False to hide VisQ.AI mode in Release builds
 
-    if "r" not in app_version:
-        show_visQ_in_R_builds = True  # always show in non-Release builds
+    # Never show VisQ.AI in nanovisQ application (it's a standalone app now)
+    # if "r" not in app_version:
+    #     show_visQ_in_R_builds = True  # always show in non-Release builds
 
     ###########################
     # FREQ HOPPING parameters #

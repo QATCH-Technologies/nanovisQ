@@ -1651,6 +1651,7 @@ class MainWindow(QtWidgets.QMainWindow):
         # Uninitialized license manager object.
         self._license_manager = None
         self._dbx_connection = None
+        self._requires_user_login = False  # Only for VisQ.AI application
 
         # Check application settings global variable to get/set elsewhere
         self.AppSettings = QtCore.QSettings(Constants.app_publisher, Constants.app_name)
