@@ -82,9 +82,20 @@ class PopUp:
         #    return False
         width = 340
         height = 220
-        screen_area = QtWidgets.QApplication.screenAt(
-            QtWidgets.QApplication.activeWindow().frameGeometry().center()
-        ).geometry()
+        active_window = QtWidgets.QApplication.activeWindow()
+        reference_window = (
+            active_window if active_window is not None else parent
+        )
+        screen = (
+            QtWidgets.QApplication.screenAt(
+                reference_window.frameGeometry().center()
+            )
+            if reference_window is not None
+            else None
+        )
+        if screen is None:
+            screen = QtWidgets.QApplication.primaryScreen()
+        screen_area = screen.geometry()
         left = int(screen_area.center().x() - (width / 2))
         top = int(screen_area.center().y() - (height / 2))
         box = QtWidgets.QMessageBox(parent)
