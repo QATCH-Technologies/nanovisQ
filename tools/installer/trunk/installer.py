@@ -25,6 +25,9 @@ import win32con
 import win32com.client
 import win32event
 
+# NOTE: When changing version, also modify `version.rc` file
+INSTALLER_VERSION = "v1.0.3.2"
+
 ELEVATED_INSTALL_FLAG = "--qatch-elevated-install"
 elevated_install_settings = None
 if ELEVATED_INSTALL_FLAG in sys.argv:
@@ -53,8 +56,8 @@ if ELEVATED_UNINSTALL_FLAG in sys.argv:
     elevated_uninstall_settings = json.loads(sys.argv[elevated_arg_index + 1])
     del sys.argv[elevated_arg_index : elevated_arg_index + 2]
 
-# NOTE: When changing version, also modify `version.rc` file
-INSTALLER_VERSION = "v1.0.3.1"
+ALL_USERS_LOGON_SCRIPT_NAME = "QATCH nanovisQ Working Directory.cmd"
+INSTALLER_EXECUTABLE_NAME = "QATCH.installer.exe"
 
 CHECKSUM_METHOD = "hashlib"  # enter 'hashlib' or 'certutil'
 
@@ -413,6 +416,153 @@ class QatchInstaller(QtWidgets.QMessageBox):
 
         return dict(entries)
 
+    @staticmethod
+    def all_users_logon_script_path():
+        startup_folder = win32com.client.Dispatch("WScript.Shell").SpecialFolders(
+            "AllUsersStartup"
+        )
+        if not startup_folder:
+            raise OSError("Could not locate the All Users Startup folder.")
+        return os.path.join(startup_folder, ALL_USERS_LOGON_SCRIPT_NAME)
+
+    def install_all_users_logon_script(self):
+        script_path = self.all_users_logon_script_path()
+        os.makedirs(os.path.dirname(script_path), exist_ok=True)
+
+        portable_working_directory = self.get_portable_working_directory()
+        portable_directory_check = portable_working_directory.rstrip("\\") + r"\."
+        script_contents = (
+            "@echo off\r\n"
+            f'if not exist "{portable_directory_check}" mkdir "{portable_working_directory}"\r\n'
+            f'cd "{portable_working_directory}"\r\n'
+            "echo write test passed > write.test\r\n"
+            "type write.test\r\n"
+            "if not exist write.test echo write test failed\r\n"
+            "del write.test\r\n"
+            "timeout /t 3\r\n"
+        )
+        with open(script_path, "w", encoding="utf-8", newline="") as script_file:
+            script_file.write(script_contents)
+        Log.info(f"Installed All Users sign-in script: {script_path}")
+
+    def copy_frozen_installer_to_install_root(self):
+        if not getattr(sys, "frozen", False):
+            Log.info("Skipping installer copy because this process is not frozen.")
+            return
+
+        install_root = (
+            self.au_install_root if self.install_type else self.cu_install_root
+        )
+        installer_path = os.path.join(install_root, INSTALLER_EXECUTABLE_NAME)
+        source_path = os.path.abspath(sys.executable)
+        if os.path.exists(installer_path) and os.path.samefile(
+            source_path, installer_path
+        ):
+            Log.info(f"Installer is already in its install root: {installer_path}")
+            return
+
+        os.makedirs(install_root, exist_ok=True)
+        if os.path.exists(installer_path):
+            win32api.SetFileAttributes(installer_path, win32con.FILE_ATTRIBUTE_NORMAL)
+        shutil.copy2(source_path, installer_path)
+        Log.info(f"Copied installer executable to {installer_path}")
+
+    @staticmethod
+    def installer_is_running_from_root(install_root):
+        if not getattr(sys, "frozen", False):
+            return False
+        installed_path = os.path.join(install_root, INSTALLER_EXECUTABLE_NAME)
+        try:
+            return os.path.samefile(sys.executable, installed_path)
+        except OSError:
+            return os.path.normcase(os.path.abspath(sys.executable)) == os.path.normcase(
+                os.path.abspath(installed_path)
+            )
+
+    @staticmethod
+    def schedule_install_root_cleanup(install_root, parent_process_id=None):
+        powershell_path = os.path.join(
+            os.environ.get("SystemRoot", r"C:\Windows"),
+            "System32",
+            "WindowsPowerShell",
+            "v1.0",
+            "powershell.exe",
+        )
+        if not os.path.isfile(powershell_path):
+            raise FileNotFoundError(
+                f"Could not locate PowerShell for deferred cleanup: {powershell_path}"
+            )
+
+        cleanup_script = """param(
+    [string]$ProcessIds,
+    [string]$InstallRoot,
+    [string]$CleanupLogPath
+)
+$ErrorActionPreference = 'Stop'
+try {
+    foreach ($processIdText in $ProcessIds.Split(',')) {
+        $processId = 0
+        if ([int]::TryParse($processIdText, [ref]$processId)) {
+            Wait-Process -Id $processId -ErrorAction SilentlyContinue
+        }
+    }
+    Start-Sleep -Milliseconds 500
+    if (Test-Path -LiteralPath $InstallRoot) {
+        Remove-Item -LiteralPath $InstallRoot -Recurse -Force -ErrorAction Stop
+    }
+    Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $CleanupLogPath -Force -ErrorAction SilentlyContinue
+} catch {
+    $_ | Out-File -LiteralPath $CleanupLogPath -Encoding utf8 -Append
+    throw
+}
+"""
+        script_fd, script_path = tempfile.mkstemp(
+            prefix="qatch-uninstall-", suffix=".ps1"
+        )
+        log_fd, cleanup_log_path = tempfile.mkstemp(
+            prefix="qatch-uninstall-", suffix=".log"
+        )
+        os.close(log_fd)
+
+        try:
+            with os.fdopen(script_fd, "w", encoding="utf-8", newline="") as script_file:
+                script_file.write(cleanup_script)
+            process_ids = [os.getpid()]
+            if parent_process_id is not None:
+                process_ids.append(parent_process_id)
+            subprocess.Popen(
+                [
+                    powershell_path,
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-WindowStyle",
+                    "Hidden",
+                    "-File",
+                    script_path,
+                    ",".join(str(process_id) for process_id in process_ids),
+                    install_root,
+                    cleanup_log_path,
+                ],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+        except OSError:
+            for path in (script_path, cleanup_log_path):
+                if os.path.exists(path):
+                    os.remove(path)
+            raise
+
+    def remove_all_users_logon_script(self):
+        script_path = self.all_users_logon_script_path()
+        if os.path.exists(script_path):
+            os.remove(script_path)
+            Log.info(f"Removed All Users sign-in script: {script_path}")
+
     def choose_installation_action(self):
         dialog = QtWidgets.QMessageBox(self)
         dialog.setWindowIcon(QtGui.QIcon(bundle_icon))
@@ -553,6 +703,13 @@ class QatchInstaller(QtWidgets.QMessageBox):
             return f"%{variable}%{suffix}"
 
         return expanded_path
+
+    def get_portable_working_directory(self):
+        if elevated_install_settings is not None:
+            logged_data_path = elevated_install_settings["preferences"]["logged_data"]
+        else:
+            logged_data_path = self.portable_preference_path(self.logged_data_path)
+        return os.path.dirname(logged_data_path)
 
     @staticmethod
     def _paths_overlap(first_path, second_path):
@@ -1435,6 +1592,10 @@ class QatchInstaller(QtWidgets.QMessageBox):
         )
 
         if success and destination_exists:  # and log_stream.getvalue() == "":
+            self.copy_frozen_installer_to_install_root()
+            if self.install_type == 1:
+                self.install_all_users_logon_script()
+
             QtWidgets.QMessageBox.information(
                 None,
                 "QATCH nanovisQ | Install",
@@ -1480,19 +1641,20 @@ class QatchInstaller(QtWidgets.QMessageBox):
                 )
                 shortcut.Description = version  # "(C) QATCH Technologies LLC"
                 shortcut.IconLocation = f"{_cu_install_root},0"
-                working_directory = os.path.expandvars(
-                    r"%USERPROFILE%\Documents\QATCH nanovisQ"
+                portable_working_directory = self.get_portable_working_directory()
+                expanded_working_directory = os.path.expandvars(
+                    portable_working_directory
                 )
-                if working_directory.startswith("%USERPROFILE%"):
+                if expanded_working_directory.startswith("%USERPROFILE%"):
                     raise EnvironmentError(
                         "The USERPROFILE environment variable is not set."
                     )
-                os.makedirs(working_directory, exist_ok=True)
-                shortcut.WorkingDirectory = working_directory
+                os.makedirs(expanded_working_directory, exist_ok=True)  # must be expanded first
+                shortcut.WorkingDirectory = portable_working_directory
                 shortcut.save()  # create shortcut link
                 shutil.copy(linkpath, copy_dst)  # copy to local build directory too
                 os.remove(launcher)  # delete launch.bat
-                Log.info(f"Shortcut working directory: {working_directory}")
+                Log.info(f"Shortcut working directory: {portable_working_directory}")
                 if elevated_install_settings is not None:
                     Log.info("Showing elevated-install desktop launch instructions.")
                     QtWidgets.QMessageBox.information(
@@ -1725,7 +1887,15 @@ class QatchInstaller(QtWidgets.QMessageBox):
 
     def uninstall(self, elevated_settings=None):
         elevated_uninstall = elevated_settings is not None
+        parent_process_id = None
         if elevated_uninstall:
+            parent_process_id = elevated_settings.get("parent_process_id")
+            if parent_process_id is not None and (
+                isinstance(parent_process_id, bool)
+                or not isinstance(parent_process_id, int)
+                or parent_process_id <= 0
+            ):
+                raise ValueError("Invalid parent process ID.")
             for setting_name, attribute_name in (
                 ("current_user_root", "cu_install_root"),
                 ("all_users_root", "au_install_root"),
@@ -1769,6 +1939,7 @@ class QatchInstaller(QtWidgets.QMessageBox):
         installed_version_paths = self.get_installed_version_paths()
         installed_versions = list(installed_version_paths)
         uninstall_failed_paths = []
+        deferred_install_root_cleanup = []
         number_of_builds_installed = len(installed_versions)
         au_versions_installed = any(
             ["(All Users)" in ver for ver in installed_versions]
@@ -1975,6 +2146,15 @@ class QatchInstaller(QtWidgets.QMessageBox):
 
                 return
 
+        uninstalling_all_users_version = (
+            (
+                ask_for_specific_version
+                and selected_version is not None
+                and "(All Users)" in selected_version
+            )
+            or (not ask_for_specific_version and au_versions_installed)
+        )
+
         try:
             # Uninstall application data (if exists, and requested)
             if os.path.exists(self.app_data_path):
@@ -2023,9 +2203,12 @@ class QatchInstaller(QtWidgets.QMessageBox):
                                 self.cu_install_root, cu_installed_versions
                             )
                         )
-                    QatchInstaller.recursive_remove(self.cu_install_root)
-                    if os.path.exists(self.cu_install_root):
-                        uninstall_failed_paths.append(self.cu_install_root)
+                    if self.installer_is_running_from_root(self.cu_install_root):
+                        deferred_install_root_cleanup.append(self.cu_install_root)
+                    else:
+                        QatchInstaller.recursive_remove(self.cu_install_root)
+                        if os.path.exists(self.cu_install_root):
+                            uninstall_failed_paths.append(self.cu_install_root)
                     if os.path.exists(self.au_install_root):
                         # specify software path as normal to write desktop.ini file (if exists)
                         win32api.SetFileAttributes(
@@ -2040,9 +2223,12 @@ class QatchInstaller(QtWidgets.QMessageBox):
                                 self.au_install_root, au_installed_versions
                             )
                         )
-                    QatchInstaller.recursive_remove(self.au_install_root)
-                    if os.path.exists(self.au_install_root):
-                        uninstall_failed_paths.append(self.au_install_root)
+                    if self.installer_is_running_from_root(self.au_install_root):
+                        deferred_install_root_cleanup.append(self.au_install_root)
+                    else:
+                        QatchInstaller.recursive_remove(self.au_install_root)
+                        if os.path.exists(self.au_install_root):
+                            uninstall_failed_paths.append(self.au_install_root)
                 else:
                     if os.path.exists(_cu_install_root):
                         # specify software path as normal to write desktop.ini file (if exists)
@@ -2055,6 +2241,31 @@ class QatchInstaller(QtWidgets.QMessageBox):
                 Log.info("Uninstalled software files.")
             else:
                 Log.warning("No software files found. Nothing to uninstall here.")
+
+            if uninstalling_all_users_version:
+                remaining_all_users_versions = any(
+                    "(All Users)" in version
+                    for version in self.get_installed_version_paths()
+                )
+                if not remaining_all_users_versions:
+                    self.remove_all_users_logon_script()
+
+            for install_root in deferred_install_root_cleanup:
+                try:
+                    self.schedule_install_root_cleanup(
+                        install_root, parent_process_id=parent_process_id
+                    )
+                except OSError:
+                    Log.exception(
+                        f"Could not schedule cleanup for {install_root} after "
+                        "the running installer exits."
+                    )
+                    uninstall_failed_paths.append(install_root)
+                else:
+                    Log.info(
+                        f"Scheduled cleanup for {install_root} after the running "
+                        "installer exits."
+                    )
 
         except Exception as e:
             if elevated_uninstall:
@@ -2096,6 +2307,7 @@ class QatchInstaller(QtWidgets.QMessageBox):
                         "selected_version_path": (
                             _cu_install_root if ask_for_specific_version else None
                         ),
+                        "parent_process_id": os.getpid(),
                     }
                     self.launch_elevated_uninstall(uninstall_settings)
                     if self.relaunch_started:
