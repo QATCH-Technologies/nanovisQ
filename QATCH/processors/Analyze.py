@@ -513,9 +513,7 @@ class AnalyzeProcess(QtWidgets.QWidget):
         # The following method also is duplicated in both files: 'self.switch_user_at_sign_time'
         # There is duplicated logic code within the submit button handler: 'self.action_analyze'
         # The method for handling keystroke shortcuts is also duplicated too: 'self.eventFilter'
-        self.signForm = QtWidgets.QDialog()
-        # | QtCore.Qt.WindowStaysOnTopHint)
-        self.signForm.setWindowFlags(QtCore.Qt.Dialog)
+        self.signForm = QtWidgets.QDialog(self)
         icon_path = os.path.join(Architecture.get_path(), "QATCH/icons/sign.png")
         self.signForm.setWindowIcon(QtGui.QIcon(icon_path))  # .png
         self.signForm.setWindowTitle("Signature")
@@ -545,7 +543,8 @@ class AnalyzeProcess(QtWidgets.QWidget):
         layout_sign.addWidget(self.sign)
         self.sign_do_not_ask = QtWidgets.QCheckBox("Do not ask again this session")
         self.sign_do_not_ask.setEnabled(False)
-        if UserProfiles.checkDevMode()[0]:  # DevMode enabled
+        dev_mode_enabled = UserProfiles.checkDevMode()[0]
+        if dev_mode_enabled:
             auto_sign_key = None
             session_key = None
             if os.path.exists(Constants.auto_sign_key_path):
@@ -561,7 +560,9 @@ class AnalyzeProcess(QtWidgets.QWidget):
                 self.sign_do_not_ask.setChecked(False)
                 if os.path.exists(Constants.auto_sign_key_path):
                     os.remove(Constants.auto_sign_key_path)
-            layout_sign.addWidget(self.sign_do_not_ask)
+        else:
+            self.sign_do_not_ask.hide()
+        layout_sign.addWidget(self.sign_do_not_ask)
         self.sign_ok = QtWidgets.QPushButton("OK")
         self.sign_ok.clicked.connect(self.signForm.hide)
         self.sign_ok.clicked.connect(self.action_analyze)
@@ -574,6 +575,8 @@ class AnalyzeProcess(QtWidgets.QWidget):
         layout_ok_cancel.addWidget(self.sign_cancel)
         layout_sign.addLayout(layout_ok_cancel)
         self.signForm.setLayout(layout_sign)
+        layout_sign.setSizeConstraint(QtWidgets.QLayout.SetMinimumSize)
+        self.signForm.adjustSize()
         # END ANALYZE SIGNATURE CODE
 
         self.graphStack = (
@@ -977,7 +980,7 @@ class AnalyzeProcess(QtWidgets.QWidget):
         )
         drop_effect_layout.addWidget(self.drop_effect_cancelation_checkbox)
         self.drop_effect_cancelation_combobox = QtWidgets.QComboBox()
-        self.drop_effect_cancelation_combobox.addItems(["1", "2", "3"])
+        self.drop_effect_cancelation_combobox.addItems(["3", "2", "1"])
         self.drop_effect_cancelation_combobox.currentIndexChanged.connect(
             self.use_drop_effect_cancelation
         )
@@ -1997,6 +2000,7 @@ class AnalyzeProcess(QtWidgets.QWidget):
                 self.signedInAs.setText(self.username)
                 self.signerInit.setText(f"Initials: <b>{self.initials}</b>")
 
+                self.signForm.adjustSize()
                 screen = QtWidgets.QDesktopWidget().availableGeometry()
                 left = int((screen.width() - self.signForm.sizeHint().width()) / 2) + 50
                 top = (
@@ -7273,7 +7277,11 @@ class AnalyzeProcess(QtWidgets.QWidget):
                     f"Performing drop effect cancelation with difference factor {diff_factor}.",
                 )
 
-                drop_effect_correction_version = self.drop_effect_cancelation_combobox.currentIndex() + 1
+                try:
+                    drop_effect_correction_version = int(self.drop_effect_cancelation_combobox.currentText())
+                except:
+                    Log.e("Failed to parse drop effect correction version from Advanced Settings; using V3")
+                    drop_effect_correction_version = 3
                 if drop_effect_correction_version == 1:
                     dec = DropEffectCorrectionV1(
                         file_path=file_path,
@@ -7281,20 +7289,21 @@ class AnalyzeProcess(QtWidgets.QWidget):
                         initial_diff_factor=diff_factor,
                         bounds=poi_vals,
                     )
-                if drop_effect_correction_version == 2:
+                elif drop_effect_correction_version == 2:
                     dec = DropEffectCorrectionV2(
                         file_path=file_path,
                         file_buffer=file_buffer,
                         initial_diff_factor=diff_factor,
                         bounds=poi_vals,
                     )
-                if drop_effect_correction_version == 3:
+                else:  # if drop_effect_correction_version == 3:
                     dec = DropEffectCorrectionV3(
                         file_path=file_path,
                         file_buffer=file_buffer,
                         initial_diff_factor=diff_factor,
                         bounds=poi_vals,
                     )
+                Log.d(TAG, f"Loaded DropEffectCorrectionV{drop_effect_correction_version}")
                 corrected_data = dec.correct_drop_effects(
                     save_corrections=True if context == "worker" else False
                 )

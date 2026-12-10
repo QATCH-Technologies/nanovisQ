@@ -1120,9 +1120,7 @@ class QueryRunInfo(QtWidgets.QWidget):
         # The following method also is duplicated in both files: 'self.switch_user_at_sign_time'
         # There is duplicated logic code within the submit button handler: 'self.confirm'
         # The method for handling keystroke shortcuts is also duplicated too: 'self.eventFilter'
-        self.signForm = QtWidgets.QDialog()
-        # | QtCore.Qt.WindowStaysOnTopHint)
-        self.signForm.setWindowFlags(QtCore.Qt.Dialog)
+        self.signForm = QtWidgets.QDialog(self)
         icon_path = os.path.join(
             Architecture.get_path(), "QATCH/icons/sign.png")
         self.signForm.setWindowIcon(QtGui.QIcon(icon_path))  # .png
@@ -1184,6 +1182,8 @@ class QueryRunInfo(QtWidgets.QWidget):
         layout_ok_cancel.addWidget(self.sign_cancel)
         layout_sign.addLayout(layout_ok_cancel)
         self.signForm.setLayout(layout_sign)
+        layout_sign.setSizeConstraint(QtWidgets.QLayout.SetMinimumSize)
+        self.signForm.adjustSize()
         # END CAPTURE SIGNATURE CODE
 
         self.btn = QtWidgets.QPushButton("Save")
@@ -2949,6 +2949,7 @@ class QueryRunInfo(QtWidgets.QWidget):
                     self.signedInAs.setText(self.username)
                     self.signerInit.setText(
                         f"Initials: <b>{self.initials}</b>")
+                    self.signForm.adjustSize()
                     # center the Sign form over the Run Info form
                     # area = QtWidgets.QDesktopWidget().availableGeometry() # todo
                     global_pos = self.mapToGlobal(QtCore.QPoint(0, 0))

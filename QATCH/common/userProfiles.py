@@ -189,7 +189,7 @@ class UserProfilesManager(QtWidgets.QWidget):
         self.uacUserAccounts_chkbox = QtWidgets.QCheckBox(
             "Use Windows UAC for User Accounts"
         )
-        self.uacUserAccounts_chkbox.setChecked(UserConstants.REQ_ADMIN_UPDATES)
+        self.uacUserAccounts_chkbox.setChecked(UserConstants.UAC_USER_ACCOUNTS)
         self.uacUserAccounts_chkbox.stateChanged.connect(self.toggleUacUserAccounts)
 
         self.sortNow.pressed.connect(self.sort_user_table)

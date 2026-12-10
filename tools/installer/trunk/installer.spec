@@ -43,5 +43,5 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
     version='version.rc',
-    icon=['favicon.ico'],
+    icon=['installer.ico'],
 )

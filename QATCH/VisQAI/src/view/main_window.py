@@ -475,10 +475,7 @@ class VisQAIWindow(BaseVisQAIWindow):
         # The following method also is duplicated in both files: 'self.switch_user_at_sign_time'
         # There is duplicated logic code within the submit button handler: 'self.save_run_infos'
         # The method for handling keystroke shortcuts is also duplicated too: 'self.eventFilter'
-        self.signForm = QtWidgets.QDialog()
-        self.signForm.setWindowFlags(
-            QtCore.Qt.Dialog
-        )  # | QtCore.Qt.WindowStaysOnTopHint)
+        self.signForm = QtWidgets.QDialog(self)
         icon_path = os.path.join(Architecture.get_path(), "QATCH/icons/sign.png")
         self.signForm.setWindowIcon(QtGui.QIcon(icon_path))  # .png
         self.signForm.setWindowTitle("Signature")
@@ -537,6 +534,8 @@ class VisQAIWindow(BaseVisQAIWindow):
         layout_ok_cancel.addWidget(self.sign_cancel)
         layout_sign.addLayout(layout_ok_cancel)
         self.signForm.setLayout(layout_sign)
+        layout_sign.setSizeConstraint(QtWidgets.QLayout.SetMinimumSize)
+        self.signForm.adjustSize()
         # END ANALYZE SIGNATURE CODE
 
         self.sign.textEdited.connect(self.sign_edit)
@@ -957,6 +956,7 @@ class VisQAIWindow(BaseVisQAIWindow):
                     self.signForm.hide()
                 self.signedInAs.setText(self.username)
                 self.signerInit.setText(f"Initials: <b>{self.initials}</b>")
+                self.signForm.adjustSize()
                 screen = QtWidgets.QDesktopWidget().availableGeometry()
                 left = int((screen.width() - self.signForm.sizeHint().width()) / 2) + 50
                 top = (

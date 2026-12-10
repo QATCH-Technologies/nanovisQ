@@ -26,7 +26,7 @@ import win32com.client
 import win32event
 
 # NOTE: When changing version, also modify `version.rc` file
-INSTALLER_VERSION = "v1.0.3.2"
+INSTALLER_VERSION = "v1.0.3.3"
 
 ELEVATED_INSTALL_FLAG = "--qatch-elevated-install"
 elevated_install_settings = None
@@ -173,7 +173,16 @@ class QatchInstaller(QtWidgets.QMessageBox):
         Log.setLevel(logging.DEBUG)
 
         log_path = os.path.join(os.getcwd(), f"{self.__class__.__name__}.log")
-        file_handler = logging.FileHandler(log_path)
+        fallback_log_path = None
+        try:
+            file_handler = logging.FileHandler(log_path)
+        except PermissionError:
+            program_data_path = os.environ.get("PROGRAMDATA", r"C:\ProgramData")
+            fallback_log_path = os.path.join(
+                program_data_path, "QATCH", "QatchInstaller.log"
+            )
+            os.makedirs(os.path.dirname(fallback_log_path), exist_ok=True)
+            file_handler = logging.FileHandler(fallback_log_path)
         file_handler.setFormatter(log_format_file)
         file_handler.setLevel(logging.DEBUG)
         Log.addHandler(file_handler)
@@ -191,6 +200,12 @@ class QatchInstaller(QtWidgets.QMessageBox):
         buffer_handler.setFormatter(log_format_buffer)
         buffer_handler.setLevel(logging.WARNING)
         Log.addHandler(buffer_handler)
+
+        if fallback_log_path is not None:
+            Log.warning(
+                f"Permission denied writing installer log at {log_path}; "
+                f"using fallback at {fallback_log_path}."
+            )
 
         # Logger.d("Added handlers successfully")
         Log.debug("Added logging handlers")
@@ -433,13 +448,33 @@ class QatchInstaller(QtWidgets.QMessageBox):
         portable_directory_check = portable_working_directory.rstrip("\\") + r"\."
         script_contents = (
             "@echo off\r\n"
-            f'if not exist "{portable_directory_check}" mkdir "{portable_working_directory}"\r\n'
-            f'cd "{portable_working_directory}"\r\n'
-            "echo write test passed > write.test\r\n"
-            "type write.test\r\n"
-            "if not exist write.test echo write test failed\r\n"
-            "del write.test\r\n"
-            "timeout /t 3\r\n"
+            "set \"pause_required=\"\r\n"
+            "set \"write_test=write-test-%RANDOM%-%RANDOM%.tmp\"\r\n"
+            f'if not exist "{portable_directory_check}" (\r\n'
+            f'    mkdir "{portable_working_directory}"\r\n'
+            "    if errorlevel 1 (\r\n"
+            "        echo Failed to create your local QATCH user data environment.\r\n"
+            "        set \"pause_required=1\"\r\n"
+            "    ) else (\r\n"
+            "        echo Your local QATCH user data environment has been created.\r\n"
+            "        set \"pause_required=1\"\r\n"
+            "    )\r\n"
+            ")\r\n"
+            f'cd /d "{portable_working_directory}"\r\n'
+            "if errorlevel 1 (\r\n"
+            "    echo write test failed: could not access the local QATCH user data environment\r\n"
+            "    set \"pause_required=1\"\r\n"
+            ") else (\r\n"
+            "    echo write test passed > \"%write_test%\"\r\n"
+            "    if exist \"%write_test%\" (\r\n"
+            "        type \"%write_test%\"\r\n"
+            "        del /q \"%write_test%\"\r\n"
+            "    ) else (\r\n"
+            "        echo write test failed\r\n"
+            "        set \"pause_required=1\"\r\n"
+            "    )\r\n"
+            ")\r\n"
+            "if defined pause_required pause\r\n"
         )
         with open(script_path, "w", encoding="utf-8", newline="") as script_file:
             script_file.write(script_contents)
@@ -480,6 +515,51 @@ class QatchInstaller(QtWidgets.QMessageBox):
             )
 
     @staticmethod
+    def remove_install_root_contents_except_deferred_files(install_root):
+        deferred_paths = {
+            os.path.normcase(
+                os.path.abspath(os.path.join(install_root, INSTALLER_EXECUTABLE_NAME))
+            ),
+            os.path.normcase(
+                os.path.abspath(os.path.join(install_root, "QatchInstaller.log"))
+            ),
+        }
+        failed_paths = []
+
+        try:
+            entries = os.listdir(install_root)
+        except OSError:
+            Log.exception(f"Could not list install-root contents: {install_root}")
+            return [install_root]
+
+        for name in entries:
+            path = os.path.join(install_root, name)
+            if os.path.normcase(os.path.abspath(path)) in deferred_paths:
+                if os.path.lexists(path):
+                    Log.info(f"Deferring removal of in-use installer file: {path}")
+                continue
+
+            try:
+                if os.path.islink(path):
+                    os.remove(path)
+                else:
+                    win32api.SetFileAttributes(
+                        path, win32con.FILE_ATTRIBUTE_NORMAL
+                    )
+                    if os.path.isdir(path):
+                        QatchInstaller.recursive_remove(path)
+                    else:
+                        os.remove(path)
+            except (OSError, win32api.error):
+                Log.exception(f"Could not remove install-root entry: {path}")
+
+            if os.path.lexists(path):
+                failed_paths.append(path)
+                Log.error(f"Install-root entry remains after uninstall: {path}")
+
+        return failed_paths
+
+    @staticmethod
     def schedule_install_root_cleanup(install_root, parent_process_id=None):
         powershell_path = os.path.join(
             os.environ.get("SystemRoot", r"C:\Windows"),
@@ -496,6 +576,8 @@ class QatchInstaller(QtWidgets.QMessageBox):
         cleanup_script = """param(
     [string]$ProcessIds,
     [string]$InstallRoot,
+    [string]$InstallerPath,
+    [string]$InstallerLogPath,
     [string]$CleanupLogPath
 )
 $ErrorActionPreference = 'Stop'
@@ -507,8 +589,13 @@ try {
         }
     }
     Start-Sleep -Milliseconds 500
+    foreach ($path in @($InstallerPath, $InstallerLogPath)) {
+        if (Test-Path -LiteralPath $path) {
+            Remove-Item -LiteralPath $path -Force -ErrorAction Stop
+        }
+    }
     if (Test-Path -LiteralPath $InstallRoot) {
-        Remove-Item -LiteralPath $InstallRoot -Recurse -Force -ErrorAction Stop
+        Remove-Item -LiteralPath $InstallRoot -Force -ErrorAction Stop
     }
     Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $CleanupLogPath -Force -ErrorAction SilentlyContinue
@@ -544,6 +631,8 @@ try {
                     script_path,
                     ",".join(str(process_id) for process_id in process_ids),
                     install_root,
+                    os.path.join(install_root, INSTALLER_EXECUTABLE_NAME),
+                    os.path.join(install_root, "QatchInstaller.log"),
                     cleanup_log_path,
                 ],
                 stdin=subprocess.DEVNULL,
@@ -2205,6 +2294,11 @@ try {
                         )
                     if self.installer_is_running_from_root(self.cu_install_root):
                         deferred_install_root_cleanup.append(self.cu_install_root)
+                        uninstall_failed_paths.extend(
+                            QatchInstaller.remove_install_root_contents_except_deferred_files(
+                                self.cu_install_root
+                            )
+                        )
                     else:
                         QatchInstaller.recursive_remove(self.cu_install_root)
                         if os.path.exists(self.cu_install_root):
@@ -2225,6 +2319,11 @@ try {
                         )
                     if self.installer_is_running_from_root(self.au_install_root):
                         deferred_install_root_cleanup.append(self.au_install_root)
+                        uninstall_failed_paths.extend(
+                            QatchInstaller.remove_install_root_contents_except_deferred_files(
+                                self.au_install_root
+                            )
+                        )
                     else:
                         QatchInstaller.recursive_remove(self.au_install_root)
                         if os.path.exists(self.au_install_root):
