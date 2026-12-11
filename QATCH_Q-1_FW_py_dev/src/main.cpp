@@ -54,8 +54,8 @@
 
 // Build Info can be queried serially using command: "VERSION"
 #define DEVICE_BUILD "QATCH Q-1"
-#define CODE_VERSION "v2.7r13"
-#define RELEASE_DATE "2026-11-20"
+#define CODE_VERSION "v2.7b14"
+#define RELEASE_DATE "2026-12-11"
 
 /************************** LIBRARIES **************************/
 
