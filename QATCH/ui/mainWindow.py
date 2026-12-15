@@ -3549,7 +3549,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._text1 = pg.TextItem("", color=(51, 51, 51), anchor=(0.5, 0.5))
         self._text1.setHtml(
             "<span style='font-size: 14pt'>"
-            "Welcome to QATCH nanovisQ<sup>TM</sup> Real-Time GUI</span>"
+            "Welcome to QATCH nanovisQ<sup>®</sup> Real-Time GUI</span>"
         )
 
         self._text2 = pg.TextItem("", color=(51, 51, 51), anchor=(0.5, 0.5))
@@ -7805,7 +7805,6 @@ class MainWindow(QtWidgets.QMainWindow):
             download_resources = False
             current_version = "0,None"
             latest_version = "-1,Unknown"
-            server_file_size = 0
 
             self.res_download = download_resources
             self.res_current_version = current_version
@@ -7825,6 +7824,10 @@ class MainWindow(QtWidgets.QMainWindow):
             )
             bundled_file_compare = os.path.join(
                 bundled_resource_path, "lookup_resources.csv"
+            )
+            Log.d(
+                f"Checking resource versions: working={working_file_compare}, "
+                f"bundled={bundled_file_compare}"
             )
 
             resources = []
@@ -7896,12 +7899,13 @@ class MainWindow(QtWidgets.QMainWindow):
                 )
 
             if Constants.UpdateEngine == UpdateEngines.DropboxAPI:
-                metadata, response = self._dbx_connection.files_download(
+                _, response = self._dbx_connection.files_download(
                     remote_file_compare
                 )
                 for line in response.iter_lines():
-                    latest_version = line.decode().strip()  # last line saved
-                server_file_size = metadata.size
+                    version = line.decode().strip()
+                    if version:
+                        latest_version = version
             if Constants.UpdateEngine in [UpdateEngines.GitHub, UpdateEngines.Nightly]:
                 resource_file_url = (
                     Constants.UpdateGitRepo
@@ -7911,22 +7915,24 @@ class MainWindow(QtWidgets.QMainWindow):
                 )
                 response = requests.get(resource_file_url)
                 if response.ok:
-                    latest_version = response.text.split()[
-                        -1
-                    ].strip()  # last line saved
-                    server_file_size = int(response.headers["Content-Length"]) + 112
+                    versions = response.text.split()
+                    if versions:
+                        latest_version = versions[-1].strip()
             response.close()  # release connection, we are done reading 'remote file compare'
             if os.path.exists(working_file_compare):
-                if server_file_size != os.stat(working_file_compare).st_size:
-                    with open(working_file_compare, "r") as f:
-                        lines = f.read().splitlines()
-                        current_version = lines[-1].strip()
-                    if latest_version != current_version:
-                        download_resources = True
+                with open(working_file_compare, "r", encoding="utf-8-sig") as f:
+                    versions = [line.strip() for line in f if line.strip()]
+                if versions:
+                    current_version = versions[-1]
+                download_resources = latest_version != current_version
             else:
                 os.makedirs(working_resource_path, exist_ok=True)
                 download_resources = True
 
+            Log.d(
+                f"Resource version check: current={current_version}, "
+                f"latest={latest_version}, file={working_file_compare}"
+            )
             self.res_download = download_resources
             self.res_current_version = current_version
             self.res_latest_version = latest_version

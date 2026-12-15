@@ -1160,7 +1160,7 @@ class Ui_Login(object):
         # TODO: user grid layout to narrow width and height with spacers
         self.layout = QtWidgets.QGridLayout()
         self.user_welcome = QtWidgets.QLabel(
-            "<span style='font-size: 14pt'>Welcome to QATCH nanovisQ<sup>TM</sup> Real-Time GUI </span>"
+            "<span style='font-size: 14pt'>Welcome to QATCH nanovisQ<sup>®</sup> Real-Time GUI </span>"
         )
         self.user_welcome.setAlignment(QtCore.Qt.AlignCenter)
         self.user_welcome.setFixedHeight(50)

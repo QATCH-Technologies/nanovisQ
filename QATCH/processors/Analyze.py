@@ -2176,69 +2176,73 @@ class AnalyzeProcess(QtWidgets.QWidget):
 
     def use_drop_effect_cancelation(self, object):
         try:
-            if self.hasUnsavedChanges():
-                if not PopUp.question(
-                    self,
-                    Constants.app_title,
-                    "You have unsaved changes!\n\nAre you sure you want to refresh without saving?",
-                ):
-                    return
-                else:
-                    self.unsaved_changes = False
-
-            if not self.hasUnsavedChanges():  # only proceed if they say yes
-                try:
-                    self.diff_factor = round(float(self.tbox_diff_factor.text()), 3)
-                    Log.d(f"Difference Factor = {self.diff_factor}")
-                except:
-                    if hasattr(self, "diff_factor"):
-                        del (
-                            self.diff_factor
-                        )  # unset to revert to default auto-calc value
-                        Log.d("Difference Factor deleted")
-                try:
-                    # try to update curves dynamically without a full reload
-                    relative_time = self.data_time
-                    resonance_frequency = self.data_freq
-                    dissipation = self.data_diss
-                    poi_vals = []
-
-                    for pm in self.poi_markers:  # already sorted
-                        cur_val = pm.value()
-                        cur_idx = next(x for x, y in enumerate(self.xs) if y >= cur_val)
-                        poi_vals.append(cur_idx)
-
-                    dissipation, resonance_frequency = self._apply_signal_corrections(
-                        dissipation,
-                        resonance_frequency,
-                        poi_vals,
-                        operation="in-place-refresh",
-                    )
-
-                    curves, start_stop = self._compute_signal_curves(
-                        relative_time,
-                        resonance_frequency,
-                        dissipation,
-                        poi_vals,
-                        savgol_filter,
-                        argrelextrema,
-                    )
-
-                    curves = self._recover_missing_curves(
-                        curves, relative_time, resonance_frequency, dissipation, savgol_filter
-                    )
-
-                    self._render_analysis_plots(curves, poi_vals, start_stop, 
-                                                render_inplace=True)
-                    self._save_analysis_state(
-                        curves, relative_time, resonance_frequency, dissipation
-                    )
-                except Exception as e:
-                    Log.e(f"ERROR: Unable to update curves dynamically, {e}")
-                    self.action_cancel()  # ask if they mean it if there are unsaved changes
-                    self.load_run()  # refresh plots to show new diff factor
+            self.diff_factor = round(float(self.tbox_diff_factor.text()), 3)
+            Log.d(f"Difference Factor = {self.diff_factor}")
         except:
-            Log.e("Failed to set new difference factor!")
+            if hasattr(self, "diff_factor"):
+                del (
+                    self.diff_factor
+                )  # unset to revert to default auto-calc value
+                Log.d("Difference Factor deleted")
+        try:
+            # Recompute from source data, not arrays corrected by a prior refresh.
+            source_data = getattr(self, "_drop_effect_source_data", None)
+            if source_data is None or source_data[0] != self.loaded_datapath:
+                (
+                    relative_time,
+                    _,
+                    resonance_frequency,
+                    dissipation,
+                ) = self._load_run_data(self.loaded_datapath)
+                source_data = (
+                    self.loaded_datapath,
+                    relative_time.copy(),
+                    resonance_frequency.copy(),
+                    dissipation.copy(),
+                )
+                self._drop_effect_source_data = source_data
+
+            _, relative_time, resonance_frequency, dissipation = source_data
+            relative_time = relative_time.copy()
+            resonance_frequency = resonance_frequency.copy()
+            dissipation = dissipation.copy()
+            poi_vals = []
+
+            for pm in self.poi_markers:  # already sorted
+                cur_val = pm.value()
+                cur_idx = next(x for x, y in enumerate(self.xs) if y >= cur_val)
+                poi_vals.append(cur_idx)
+
+            dissipation, resonance_frequency = self._apply_signal_corrections(
+                dissipation,
+                resonance_frequency,
+                poi_vals,
+                operation="in-place-refresh",
+            )
+
+            curves, start_stop = self._compute_signal_curves(
+                relative_time,
+                resonance_frequency,
+                dissipation,
+                poi_vals,
+                savgol_filter,
+                argrelextrema,
+            )
+
+            curves = self._recover_missing_curves(
+                curves, relative_time, resonance_frequency, dissipation, savgol_filter
+            )
+
+            self._render_analysis_plots(
+                curves, poi_vals, start_stop, render_inplace=True
+            )
+            self._save_analysis_state(
+                curves, relative_time, resonance_frequency, dissipation
+            )
+        except Exception as e:
+            Log.e(f"ERROR: Unable to update curves dynamically, {e}")
+            self.action_cancel()  # ask if they mean it if there are unsaved changes
+            self.load_run()  # refresh plots to show new diff factor
 
     def set_new_diff_factor(self):
         """
@@ -5782,6 +5786,13 @@ class AnalyzeProcess(QtWidgets.QWidget):
                 )
                 return  # Finally still executes; the plotting section below is skipped
 
+            self._drop_effect_source_data = (
+                data_path,
+                relative_time.copy(),
+                resonance_frequency.copy(),
+                dissipation.copy(),
+            )
+
             poi_vals, fill_type = self._load_xml_pois(data_path)
             self._apply_poi_state(poi_vals, fill_type)
 
@@ -5836,6 +5847,7 @@ class AnalyzeProcess(QtWidgets.QWidget):
         """Reset per-run analysis state and configure navigation buttons."""
         self.stateStep = -1
         self.loaded_datapath = data_path
+        self._drop_effect_source_data = None
         self.btn_Back.setEnabled(False)
         self.btn_Next.setEnabled(True)
 
@@ -6339,6 +6351,11 @@ class AnalyzeProcess(QtWidgets.QWidget):
             the original input arrays are returned.
         """
         if not self.drop_effect_cancelation_checkbox.isChecked():
+            Log.d(
+                TAG,
+                "Drop effect correction skipped (disabled): "
+                f"operation={operation}, file={self.loaded_datapath}",
+            )
             return dissipation, resonance_frequency
 
         corrected_diss, corrected_rf = self._correct_drop_effect(
@@ -6832,11 +6849,12 @@ class AnalyzeProcess(QtWidgets.QWidget):
                 return
             
             tt1 = self.poi_markers[px].value()
-            tx1 = next(x for x, y in enumerate(self.xs) if y >= tt1)
+            xs = curves["xs"]
+            tx1 = next(x for x, y in enumerate(xs) if y >= tt1)
 
-            pos1 = np.column_stack((self.xs[tx1], self.ys_freq[tx1]))
-            pos2 = np.column_stack((self.xs[tx1], self.ys_diff[tx1]))
-            pos3 = np.column_stack((self.xs[tx1], self.ys[tx1]))
+            pos1 = np.column_stack((xs[tx1], curves["ys_freq"][tx1]))
+            pos2 = np.column_stack((xs[tx1], curves["ys_diff"][tx1]))
+            pos3 = np.column_stack((xs[tx1], curves["ys"][tx1]))
             
             self.star1.setData(pos=pos1)
             self.star2.setData(pos=pos2)

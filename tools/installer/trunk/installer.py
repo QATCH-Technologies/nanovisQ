@@ -58,6 +58,7 @@ if ELEVATED_UNINSTALL_FLAG in sys.argv:
 
 ALL_USERS_LOGON_SCRIPT_NAME = "QATCH nanovisQ Working Directory.cmd"
 INSTALLER_EXECUTABLE_NAME = "QATCH.installer.exe"
+LOGGED_DATA_DIRECTORY_NAME = "logged_data"
 
 CHECKSUM_METHOD = "hashlib"  # enter 'hashlib' or 'certutil'
 
@@ -111,7 +112,10 @@ class QatchInstaller(QtWidgets.QMessageBox):
     app_data_path = os.path.join(app_data_path, "nanovisQ")
 
     logged_data_path = os.path.join(
-        os.path.expanduser("~"), "Documents", "QATCH nanovisQ", "logged_data"
+        os.path.expanduser("~"),
+        "Documents",
+        "QATCH nanovisQ",
+        LOGGED_DATA_DIRECTORY_NAME,
     )
 
     # Pull temp_data/app_data_path from global install preferences (if exists)
@@ -442,16 +446,17 @@ class QatchInstaller(QtWidgets.QMessageBox):
 
     def install_all_users_logon_script(self):
         script_path = self.all_users_logon_script_path()
-        os.makedirs(os.path.dirname(script_path), exist_ok=True)
+        startup_folder = os.path.dirname(script_path)
+        os.makedirs(startup_folder, exist_ok=True)
 
         portable_working_directory = self.get_portable_working_directory()
-        portable_directory_check = portable_working_directory.rstrip("\\") + r"\."
         script_contents = (
             "@echo off\r\n"
+            "setlocal\r\n"
+            f'set "working_directory={portable_working_directory}"\r\n'
             "set \"pause_required=\"\r\n"
-            "set \"write_test=write-test-%RANDOM%-%RANDOM%.tmp\"\r\n"
-            f'if not exist "{portable_directory_check}" (\r\n'
-            f'    mkdir "{portable_working_directory}"\r\n'
+            "if not exist \"%working_directory%\\.\" (\r\n"
+            "    mkdir \"%working_directory%\" >nul 2>&1\r\n"
             "    if errorlevel 1 (\r\n"
             "        echo Failed to create your local QATCH user data environment.\r\n"
             "        set \"pause_required=1\"\r\n"
@@ -460,19 +465,14 @@ class QatchInstaller(QtWidgets.QMessageBox):
             "        set \"pause_required=1\"\r\n"
             "    )\r\n"
             ")\r\n"
-            f'cd /d "{portable_working_directory}"\r\n'
-            "if errorlevel 1 (\r\n"
-            "    echo write test failed: could not access the local QATCH user data environment\r\n"
-            "    set \"pause_required=1\"\r\n"
+            "set \"write_test=%working_directory%\\.qatch-write-test-%RANDOM%-%RANDOM%.tmp\"\r\n"
+            ">\"%write_test%\" echo write test passed\r\n"
+            "if exist \"%write_test%\" (\r\n"
+            "    type \"%write_test%\"\r\n"
+            "    del /q \"%write_test%\" >nul 2>&1\r\n"
             ") else (\r\n"
-            "    echo write test passed > \"%write_test%\"\r\n"
-            "    if exist \"%write_test%\" (\r\n"
-            "        type \"%write_test%\"\r\n"
-            "        del /q \"%write_test%\"\r\n"
-            "    ) else (\r\n"
-            "        echo write test failed\r\n"
-            "        set \"pause_required=1\"\r\n"
-            "    )\r\n"
+            "    echo write test failed\r\n"
+            "    set \"pause_required=1\"\r\n"
             ")\r\n"
             "if defined pause_required pause\r\n"
         )
@@ -701,13 +701,19 @@ try {
 
         def add_directory_setting(label, initial_path, read_only=False):
             row = QtWidgets.QWidget(dialog)
+            row.setSizePolicy(
+                QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Preferred
+            )
             row_layout = QtWidgets.QHBoxLayout(row)
             row_layout.setContentsMargins(0, 0, 0, 0)
             path = QtWidgets.QLineEdit(initial_path, row)
+            path.setMinimumWidth(500)
             path.setReadOnly(read_only)
             browse = QtWidgets.QPushButton("Browse...", row)
             browse.clicked.connect(
-                lambda: self.browse_for_directory(dialog, path, label)
+                lambda: self.browse_for_directory(
+                    dialog, path, label, label == "User data directory"
+                )
             )
             browse.setDisabled(read_only)
             row_layout.addWidget(path)
@@ -733,10 +739,22 @@ try {
             )
             self.ok_button.setIcon(shield_icon)
 
-        buttons.accepted.connect(dialog.accept)
+        def accept_install_settings():
+            logged_data_path = self.ensure_logged_data_directory(
+                dialog, folder_paths[1].text()
+            )
+            if logged_data_path is None:
+                return
+            folder_paths[1].setText(logged_data_path)
+            dialog.accept()
+
+        buttons.accepted.connect(accept_install_settings)
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
         self.change_install_type(install_for, form)
+        dialog.resize(
+            max(dialog.sizeHint().width(), 900), dialog.sizeHint().height()
+        )
         dialog.exec_()
 
         if dialog.result() == QtWidgets.QDialog.Accepted:
@@ -981,11 +999,52 @@ try {
             else:
                 self.ok_button.setIcon(QtGui.QIcon())
 
-    def browse_for_directory(self, parent, path_input, label):
+    def ensure_logged_data_directory(self, parent, path):
+        path = path.strip()
+        if not path:
+            QtWidgets.QMessageBox.warning(
+                parent,
+                "QATCH nanovisQ | User data directory",
+                "Please select a folder for user data.",
+            )
+            return None
+
+        if (
+            os.path.basename(os.path.normpath(path)).casefold()
+            == LOGGED_DATA_DIRECTORY_NAME
+        ):
+            return path
+
+        appended_path = os.path.join(path, LOGGED_DATA_DIRECTORY_NAME)
+        answer = QtWidgets.QMessageBox.question(
+            parent,
+            "QATCH nanovisQ | User data directory",
+            "The user data folder must end with "
+            f"'{LOGGED_DATA_DIRECTORY_NAME}'.\n\n"
+            f"Selected folder:\n{path}\n\n"
+            f"Append '{LOGGED_DATA_DIRECTORY_NAME}' automatically?\n"
+            f"Result:\n{appended_path}\n\n"
+            "If you choose No, select a different folder.",
+            buttons=QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+            defaultButton=QtWidgets.QMessageBox.Yes,
+        )
+        if answer == QtWidgets.QMessageBox.Yes:
+            return appended_path
+        return None
+
+    def browse_for_directory(
+        self, parent, path_input, label, require_logged_data_directory=False
+    ):
         selected_path = QtWidgets.QFileDialog.getExistingDirectory(
             parent, f"Select {label}", path_input.text()
         )
         if selected_path:
+            if require_logged_data_directory:
+                selected_path = self.ensure_logged_data_directory(
+                    parent, selected_path
+                )
+                if selected_path is None:
+                    return
             path_input.setText(selected_path)
 
     def on_request_response(self, response):

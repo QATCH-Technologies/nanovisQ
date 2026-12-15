@@ -218,7 +218,7 @@ class QatchSplashScreen(QtWidgets.QWidget):
         self._nanovisq_document.setDefaultFont(self._wordmark_bold_font)
         self._nanovisq_document.setHtml(
             f'<p style="margin: 0px; color: {_WORDMARK_COLOR_HEX};">'
-            "nanovisQ<sup>TM</sup></p>"
+            "nanovisQ<sup>®</sup></p>"
         )
         self._nanovisq_document.adjustSize()
 
