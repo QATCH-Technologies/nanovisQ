@@ -3,7 +3,7 @@
 block_cipher = None
 
 data_files = [
-    ( "favicon.ico", "." )
+    ( "*.ico", "." )
 ]
 a = Analysis(
     ['installer.py'],

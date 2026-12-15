@@ -26,7 +26,7 @@ import win32com.client
 import win32event
 
 # NOTE: When changing version, also modify `version.rc` file
-INSTALLER_VERSION = "v1.0.3.3"
+INSTALLER_VERSION = "v1.0.3.4"
 
 ELEVATED_INSTALL_FLAG = "--qatch-elevated-install"
 elevated_install_settings = None
@@ -76,7 +76,8 @@ else:
     # we are running in a normal Python environment
     bundle_dir = os.path.dirname(os.path.abspath(__file__))
 
-bundle_icon = os.path.join(bundle_dir, "favicon.ico")
+bundled_icon = os.path.join(bundle_dir, "favicon.ico")
+install_icon = os.path.join(bundle_dir, "installer.ico")
 
 log_stream = StringIO()
 Log = logging.getLogger(__name__)
@@ -241,7 +242,7 @@ class QatchInstaller(QtWidgets.QMessageBox):
             except Exception:
                 Log.exception("Elevated uninstall failed.")
                 self.setIcon(QtWidgets.QMessageBox.Critical)
-                self.setWindowIcon(QtGui.QIcon(bundle_icon))
+                self.setWindowIcon(QtGui.QIcon(install_icon))
                 self.setWindowTitle("QATCH nanovisQ | Uninstall Error")
                 self.setText(
                     "Elevated uninstall failed. See details for more information."
@@ -293,12 +294,14 @@ class QatchInstaller(QtWidgets.QMessageBox):
 
                 # self.app = QApplication(sys.argv)
                 # box = QtWidgets.QMessageBox(None)
-                self.setWindowIcon(QtGui.QIcon(bundle_icon))
-                self.setIconPixmap(QtGui.QPixmap(bundle_icon))
+                self.setWindowIcon(QtGui.QIcon(install_icon))
+                self.setIconPixmap(
+                    QtGui.QIcon(install_icon).pixmap(QtCore.QSize(90, 90))
+                )
                 self.setWindowTitle("QATCH nanovisQ Installation Wizard")
                 # self.setGeometry(left, top, width, height)
                 self.setText(
-                    "<b>Thank you for using QATCH nanovisQ software!</b><br/><br/>"
+                    "<b>Thank you for using QATCH nanovisQ<sup>®</sup> software!</b><br/><br/>"
                     +
                     # "How would you like to modify QATCH nanovisQ?<br/><br/>" +
                     "Please select an option to proceed.<br/><br/>"
@@ -398,7 +401,7 @@ class QatchInstaller(QtWidgets.QMessageBox):
 
                 # box = QtWidgets.QMessageBox(None)
                 self.setIcon(QtWidgets.QMessageBox.Critical)
-                self.setWindowIcon(QtGui.QIcon(bundle_icon))
+                self.setWindowIcon(QtGui.QIcon(install_icon))
                 self.setWindowTitle("QATCH nanovisQ | Unhandled Exception")
                 self.setText(
                     "An unhandled exception has occurred during execution.\nSee details for more information."
@@ -454,25 +457,25 @@ class QatchInstaller(QtWidgets.QMessageBox):
             "@echo off\r\n"
             "setlocal\r\n"
             f'set "working_directory={portable_working_directory}"\r\n'
-            "set \"pause_required=\"\r\n"
-            "if not exist \"%working_directory%\\.\" (\r\n"
-            "    mkdir \"%working_directory%\" >nul 2>&1\r\n"
+            'set "pause_required="\r\n'
+            'if not exist "%working_directory%\\." (\r\n'
+            '    mkdir "%working_directory%" >nul 2>&1\r\n'
             "    if errorlevel 1 (\r\n"
             "        echo Failed to create your local QATCH user data environment.\r\n"
-            "        set \"pause_required=1\"\r\n"
+            '        set "pause_required=1"\r\n'
             "    ) else (\r\n"
             "        echo Your local QATCH user data environment has been created.\r\n"
-            "        set \"pause_required=1\"\r\n"
+            '        set "pause_required=1"\r\n'
             "    )\r\n"
             ")\r\n"
-            "set \"write_test=%working_directory%\\.qatch-write-test-%RANDOM%-%RANDOM%.tmp\"\r\n"
-            ">\"%write_test%\" echo write test passed\r\n"
-            "if exist \"%write_test%\" (\r\n"
-            "    type \"%write_test%\"\r\n"
-            "    del /q \"%write_test%\" >nul 2>&1\r\n"
+            'set "write_test=%working_directory%\\.qatch-write-test-%RANDOM%-%RANDOM%.tmp"\r\n'
+            '>"%write_test%" echo write test passed\r\n'
+            'if exist "%write_test%" (\r\n'
+            '    type "%write_test%"\r\n'
+            '    del /q "%write_test%" >nul 2>&1\r\n'
             ") else (\r\n"
             "    echo write test failed\r\n"
-            "    set \"pause_required=1\"\r\n"
+            '    set "pause_required=1"\r\n'
             ")\r\n"
             "if defined pause_required pause\r\n"
         )
@@ -510,9 +513,9 @@ class QatchInstaller(QtWidgets.QMessageBox):
         try:
             return os.path.samefile(sys.executable, installed_path)
         except OSError:
-            return os.path.normcase(os.path.abspath(sys.executable)) == os.path.normcase(
-                os.path.abspath(installed_path)
-            )
+            return os.path.normcase(
+                os.path.abspath(sys.executable)
+            ) == os.path.normcase(os.path.abspath(installed_path))
 
     @staticmethod
     def remove_install_root_contents_except_deferred_files(install_root):
@@ -543,9 +546,7 @@ class QatchInstaller(QtWidgets.QMessageBox):
                 if os.path.islink(path):
                     os.remove(path)
                 else:
-                    win32api.SetFileAttributes(
-                        path, win32con.FILE_ATTRIBUTE_NORMAL
-                    )
+                    win32api.SetFileAttributes(path, win32con.FILE_ATTRIBUTE_NORMAL)
                     if os.path.isdir(path):
                         QatchInstaller.recursive_remove(path)
                     else:
@@ -654,7 +655,7 @@ try {
 
     def choose_installation_action(self):
         dialog = QtWidgets.QMessageBox(self)
-        dialog.setWindowIcon(QtGui.QIcon(bundle_icon))
+        dialog.setWindowIcon(QtGui.QIcon(install_icon))
         dialog.setWindowTitle("QATCH nanovisQ Installation Wizard")
         dialog.setIcon(QtWidgets.QMessageBox.Question)
         dialog.setText("<b>What would you like to do?</b>")
@@ -682,7 +683,7 @@ try {
         defer_elevation: bool = False,
     ):
         dialog = QtWidgets.QDialog(self)
-        dialog.setWindowIcon(QtGui.QIcon(bundle_icon))
+        dialog.setWindowIcon(QtGui.QIcon(install_icon))
         dialog.setWindowTitle("QATCH nanovisQ | Installation Settings")
 
         layout = QtWidgets.QVBoxLayout(dialog)
@@ -752,9 +753,7 @@ try {
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
         self.change_install_type(install_for, form)
-        dialog.resize(
-            max(dialog.sizeHint().width(), 900), dialog.sizeHint().height()
-        )
+        dialog.resize(max(dialog.sizeHint().width(), 900), dialog.sizeHint().height())
         dialog.exec_()
 
         if dialog.result() == QtWidgets.QDialog.Accepted:
@@ -1040,9 +1039,7 @@ try {
         )
         if selected_path:
             if require_logged_data_directory:
-                selected_path = self.ensure_logged_data_directory(
-                    parent, selected_path
-                )
+                selected_path = self.ensure_logged_data_directory(parent, selected_path)
                 if selected_path is None:
                     return
             path_input.setText(selected_path)
@@ -1120,7 +1117,7 @@ try {
         ### move favicon.ico to data path
         app_data_icon = os.path.join(self.app_data_path, "favicon.ico")
         iconresc = app_data_icon.replace("\\", "/")
-        shutil.copy(bundle_icon, app_data_icon)
+        shutil.copy(bundled_icon, app_data_icon)
 
         ### create software directory in user's home path
         os.makedirs(self.cu_install_root, exist_ok=True)
@@ -1179,7 +1176,7 @@ try {
         ### move favicon.ico to data path
         app_data_icon = os.path.join(self.app_data_path, "favicon.ico")
         iconresc = app_data_icon.replace("\\", "/")
-        shutil.copy(bundle_icon, app_data_icon)
+        shutil.copy(bundled_icon, app_data_icon)
 
         ### create software directory in user's home path
         os.makedirs(self.au_install_root, exist_ok=True)
@@ -1238,7 +1235,7 @@ try {
             self.progressBar = QtWidgets.QProgressDialog(
                 f"QATCH nanovisQ", "Cancel", 0, 100, self
             )
-            self.progressBar.setWindowIcon(QtGui.QIcon(bundle_icon))
+            self.progressBar.setWindowIcon(QtGui.QIcon(install_icon))
             self.progressBar.setWindowTitle(f"Download QATCH nanovisQ software")
             self.progressBar.setWindowFlag(QtCore.Qt.WindowContextHelpButtonHint, False)
             self.progressBar.setWindowFlag(QtCore.Qt.WindowStaysOnTopHint, True)
@@ -1314,7 +1311,7 @@ try {
                     k += 1
                 releases[k] += latest_label
 
-                self.setWindowIcon(QtGui.QIcon(bundle_icon))
+                self.setWindowIcon(QtGui.QIcon(install_icon))
                 self.setWindowTitle("QATCH nanovisQ | Install Version")
                 self.setText("Select a software version to install:")
                 self.setIcon(QtWidgets.QMessageBox.Question)
@@ -1350,7 +1347,7 @@ try {
 
                     # box = QtWidgets.QMessageBox(None)
                     self.setIcon(QtWidgets.QMessageBox.Critical)
-                    self.setWindowIcon(QtGui.QIcon(bundle_icon))
+                    self.setWindowIcon(QtGui.QIcon(install_icon))
                     self.setWindowTitle("QATCH nanovisQ | Abort")
                     self.setText("User canceled install. Install aborted.")
                     self.setDetailedText(log_stream.getvalue())
@@ -1413,7 +1410,7 @@ try {
 
                             # box = QtWidgets.QMessageBox(None)
                             self.setIcon(QtWidgets.QMessageBox.Critical)
-                            self.setWindowIcon(QtGui.QIcon(bundle_icon))
+                            self.setWindowIcon(QtGui.QIcon(install_icon))
                             self.setWindowTitle("QATCH nanovisQ | Abort")
                             self.setText("User canceled download. Install aborted.")
                             self.setDetailedText(log_stream.getvalue())
@@ -1436,7 +1433,7 @@ try {
 
                     # box = QtWidgets.QMessageBox(None)
                     self.setIcon(QtWidgets.QMessageBox.Critical)
-                    self.setWindowIcon(QtGui.QIcon(bundle_icon))
+                    self.setWindowIcon(QtGui.QIcon(install_icon))
                     self.setWindowTitle("QATCH nanovisQ | Abort")
                     self.setText("User canceled download. Install aborted.")
                     self.setDetailedText(log_stream.getvalue())
@@ -1546,7 +1543,7 @@ try {
         if not found:
             # box = QtWidgets.QMessageBox(None)
             self.setIcon(QtWidgets.QMessageBox.Critical)
-            self.setWindowIcon(QtGui.QIcon(bundle_icon))
+            self.setWindowIcon(QtGui.QIcon(install_icon))
             if bundle_path is not None:
                 Log.error(f"Selected software bundle is unavailable: {bundle_path}")
                 self.setWindowTitle("QATCH nanovisQ | Selected Bundle Unavailable")
@@ -1610,7 +1607,7 @@ try {
 
                 # box = QtWidgets.QMessageBox(None)
                 self.setIcon(QtWidgets.QMessageBox.Critical)
-                self.setWindowIcon(QtGui.QIcon(bundle_icon))
+                self.setWindowIcon(QtGui.QIcon(install_icon))
                 self.setWindowTitle("QATCH nanovisQ | Abort")
                 self.setText("User declined install. Install aborted.")
                 self.setDetailedText(log_stream.getvalue())
@@ -1622,7 +1619,7 @@ try {
 
                 # box = QtWidgets.QMessageBox(None)
                 self.setIcon(QtWidgets.QMessageBox.Critical)
-                self.setWindowIcon(QtGui.QIcon(bundle_icon))
+                self.setWindowIcon(QtGui.QIcon(install_icon))
                 self.setWindowTitle("QATCH nanovisQ | Abort")
                 self.setText("User aborted install. Install aborted.")
                 self.setDetailedText(log_stream.getvalue())
@@ -1649,7 +1646,7 @@ try {
         self.progressBar = QtWidgets.QProgressDialog(
             f"QATCH nanovisQ", "Cancel", 0, 100, self
         )
-        self.progressBar.setWindowIcon(QtGui.QIcon(bundle_icon))
+        self.progressBar.setWindowIcon(QtGui.QIcon(install_icon))
         self.progressBar.setWindowTitle(f"Installing {version}")
         self.progressBar.setWindowFlag(QtCore.Qt.WindowContextHelpButtonHint, False)
         self.progressBar.setWindowFlag(QtCore.Qt.WindowStaysOnTopHint, True)
@@ -1678,7 +1675,7 @@ try {
         # self.setWindowFlag(QtCore.Qt.WindowStaysOnTopHint, True)
         if self.worker._cancel:
             self.setIcon(QtWidgets.QMessageBox.Information)
-            self.setWindowIcon(QtGui.QIcon(bundle_icon))
+            self.setWindowIcon(QtGui.QIcon(install_icon))
             self.setWindowTitle("QATCH nanovisQ | Canceled")
             self.setText("Installation canceled.")
             self.setDetailedText("")
@@ -1703,7 +1700,7 @@ try {
 
         box = QtWidgets.QMessageBox(None)
         box.setIcon(QtWidgets.QMessageBox.Critical)
-        box.setWindowIcon(QtGui.QIcon(bundle_icon))
+        box.setWindowIcon(QtGui.QIcon(install_icon))
         box.setWindowTitle("QATCH nanovisQ | Unhandled Exception")
         box.setText(
             "<b>An unhandled exception has occurred during execution:</b><br/>"
@@ -1797,7 +1794,9 @@ try {
                     raise EnvironmentError(
                         "The USERPROFILE environment variable is not set."
                     )
-                os.makedirs(expanded_working_directory, exist_ok=True)  # must be expanded first
+                os.makedirs(
+                    expanded_working_directory, exist_ok=True
+                )  # must be expanded first
                 shortcut.WorkingDirectory = portable_working_directory
                 shortcut.save()  # create shortcut link
                 shutil.copy(linkpath, copy_dst)  # copy to local build directory too
@@ -1824,7 +1823,7 @@ try {
                     pb = QtWidgets.QProgressDialog(
                         os.path.basename(copy_dst), None, 0, 100, self
                     )
-                    pb.setWindowIcon(QtGui.QIcon(bundle_icon))
+                    pb.setWindowIcon(QtGui.QIcon(install_icon))
                     pb.setWindowTitle(
                         f"Launching {os.path.basename(copy_dst).replace('QATCH', '')}...               "
                     )
@@ -2121,7 +2120,7 @@ try {
 
                 # box = QtWidgets.QMessageBox(None)
                 self.setIcon(QtWidgets.QMessageBox.Critical)
-                self.setWindowIcon(QtGui.QIcon(bundle_icon))
+                self.setWindowIcon(QtGui.QIcon(install_icon))
                 self.setWindowTitle("QATCH nanovisQ | Abort")
                 self.setText("User canceled uninstall. Uninstall aborted.")
                 self.setDetailedText(log_stream.getvalue())
@@ -2164,7 +2163,7 @@ try {
                     button1.setIcon(QtGui.QIcon())
 
             # box = QtWidgets.QMessageBox(None)
-            self.setWindowIcon(QtGui.QIcon(bundle_icon))
+            self.setWindowIcon(QtGui.QIcon(install_icon))
             self.setWindowTitle("QATCH nanovisQ | Uninstall Version")
             self.setText("Select a software version to uninstall:")
             self.setIcon(QtWidgets.QMessageBox.Question)
@@ -2197,7 +2196,7 @@ try {
 
                 # box = QtWidgets.QMessageBox(None)
                 self.setIcon(QtWidgets.QMessageBox.Critical)
-                self.setWindowIcon(QtGui.QIcon(bundle_icon))
+                self.setWindowIcon(QtGui.QIcon(install_icon))
                 self.setWindowTitle("QATCH nanovisQ | Abort")
                 self.setText("User canceled uninstall. Uninstall aborted.")
                 self.setDetailedText(log_stream.getvalue())
@@ -2246,7 +2245,7 @@ try {
 
                 # box = QtWidgets.QMessageBox(None)
                 self.setIcon(QtWidgets.QMessageBox.Critical)
-                self.setWindowIcon(QtGui.QIcon(bundle_icon))
+                self.setWindowIcon(QtGui.QIcon(install_icon))
                 self.setWindowTitle("QATCH nanovisQ | Abort")
                 self.setText("User canceled uninstall. Uninstall aborted.")
                 self.setDetailedText(log_stream.getvalue())
@@ -2254,7 +2253,7 @@ try {
                 self.exec_()
                 return
 
-            self.setWindowIcon(QtGui.QIcon(bundle_icon))
+            self.setWindowIcon(QtGui.QIcon(install_icon))
             self.setWindowTitle("QATCH nanovisQ | Confirm Uninstall")
             if ask_for_specific_version:
                 self.setText(
@@ -2285,7 +2284,7 @@ try {
 
                 # box = QtWidgets.QMessageBox(None)
                 self.setIcon(QtWidgets.QMessageBox.Critical)
-                self.setWindowIcon(QtGui.QIcon(bundle_icon))
+                self.setWindowIcon(QtGui.QIcon(install_icon))
                 self.setWindowTitle("QATCH nanovisQ | Abort")
                 self.setText("User canceled uninstall. Uninstall aborted.")
                 self.setDetailedText(log_stream.getvalue())
@@ -2295,13 +2294,10 @@ try {
                 return
 
         uninstalling_all_users_version = (
-            (
-                ask_for_specific_version
-                and selected_version is not None
-                and "(All Users)" in selected_version
-            )
-            or (not ask_for_specific_version and au_versions_installed)
-        )
+            ask_for_specific_version
+            and selected_version is not None
+            and "(All Users)" in selected_version
+        ) or (not ask_for_specific_version and au_versions_installed)
 
         try:
             # Uninstall application data (if exists, and requested)
@@ -2432,7 +2428,7 @@ try {
             if "Access is denied" in str(e) or True:
 
                 # box = QtWidgets.QMessageBox(None)
-                self.setWindowIcon(QtGui.QIcon(bundle_icon))
+                self.setWindowIcon(QtGui.QIcon(install_icon))
                 self.setWindowTitle("QATCH nanovisQ | Elevation Required")
                 self.setText(
                     "A user with administrative rights is required to fullfill this action."
@@ -2482,7 +2478,7 @@ try {
 
                     # box = QtWidgets.QMessageBox(None)
                     self.setIcon(QtWidgets.QMessageBox.Critical)
-                    self.setWindowIcon(QtGui.QIcon(bundle_icon))
+                    self.setWindowIcon(QtGui.QIcon(install_icon))
                     self.setWindowTitle("QATCH nanovisQ | Abort")
                     self.setText("User canceled uninstall. Uninstall aborted.")
                     self.setDetailedText(log_stream.getvalue())
@@ -2551,7 +2547,7 @@ try {
             )
 
             # box = QtWidgets.QMessageBox(None)
-            self.setWindowIcon(QtGui.QIcon(bundle_icon))
+            self.setWindowIcon(QtGui.QIcon(install_icon))
             self.setWindowTitle("QATCH nanovisQ | Restore Shortcut")
             self.setText("Which version should the desktop shortcut launch?")
             self.setIcon(QtWidgets.QMessageBox.Question)
@@ -2604,7 +2600,7 @@ try {
         if not remaining_paths:
             # box = QtWidgets.QMessageBox(None)
             self.setIcon(QtWidgets.QMessageBox.Information)
-            self.setWindowIcon(QtGui.QIcon(bundle_icon))
+            self.setWindowIcon(QtGui.QIcon(install_icon))
             self.setWindowTitle("QATCH nanovisQ | Uninstall Error")
             self.setText("Uninstaller was successful.")
             self.setStandardButtons(QtWidgets.QMessageBox.Ok)
@@ -2612,7 +2608,7 @@ try {
         else:
             # box = QtWidgets.QMessageBox(None)
             self.setIcon(QtWidgets.QMessageBox.Critical)
-            self.setWindowIcon(QtGui.QIcon(bundle_icon))
+            self.setWindowIcon(QtGui.QIcon(install_icon))
             self.setWindowTitle("QATCH nanovisQ | Uninstall Error")
             self.setText(
                 "Uninstaller was not successful.\nSome requested paths remain."
@@ -2637,7 +2633,7 @@ try {
         progress = QtWidgets.QProgressDialog(
             "Removing installed versions...", None, 0, len(versions), self
         )
-        progress.setWindowIcon(QtGui.QIcon(bundle_icon))
+        progress.setWindowIcon(QtGui.QIcon(install_icon))
         progress.setWindowTitle("QATCH nanovisQ | Uninstalling")
         progress.setWindowFlag(QtCore.Qt.WindowContextHelpButtonHint, False)
         progress.setCancelButton(None)
