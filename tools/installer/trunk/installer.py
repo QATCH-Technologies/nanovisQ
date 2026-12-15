@@ -815,7 +815,15 @@ try {
             logged_data_path = elevated_install_settings["preferences"]["logged_data"]
         else:
             logged_data_path = self.portable_preference_path(self.logged_data_path)
-        return os.path.dirname(logged_data_path)
+        if (
+            os.path.basename(os.path.normpath(logged_data_path)).casefold()
+            != LOGGED_DATA_DIRECTORY_NAME
+        ):
+            raise ValueError(
+                f"User data directory must end with "
+                f"'{LOGGED_DATA_DIRECTORY_NAME}': {logged_data_path}"
+            )
+        return logged_data_path
 
     @staticmethod
     def _paths_overlap(first_path, second_path):
