@@ -2209,7 +2209,10 @@ class AnalyzeProcess(QtWidgets.QWidget):
                         poi_vals.append(cur_idx)
 
                     dissipation, resonance_frequency = self._apply_signal_corrections(
-                        dissipation, resonance_frequency, poi_vals
+                        dissipation,
+                        resonance_frequency,
+                        poi_vals,
+                        operation="in-place-refresh",
                     )
 
                     curves, start_stop = self._compute_signal_curves(
@@ -5792,7 +5795,10 @@ class AnalyzeProcess(QtWidgets.QWidget):
             )
 
             dissipation, resonance_frequency = self._apply_signal_corrections(
-                dissipation, resonance_frequency, poi_vals
+                dissipation,
+                resonance_frequency,
+                poi_vals,
+                operation="initial-load",
             )
 
             curves, start_stop = self._compute_signal_curves(
@@ -6313,6 +6319,7 @@ class AnalyzeProcess(QtWidgets.QWidget):
         dissipation: np.ndarray,
         resonance_frequency: np.ndarray,
         poi_vals: List[int],
+        operation: str,
     ) -> Tuple[np.ndarray, np.ndarray]:
         """Applies drop-effect correction vectors to signal data.
 
@@ -6324,6 +6331,7 @@ class AnalyzeProcess(QtWidgets.QWidget):
             dissipation: Array of raw dissipation values.
             resonance_frequency: Array of raw resonance frequency values.
             poi_vals: List of indices identifying key POIs.
+            operation: Analysis stage requesting the correction (for debug).
 
         Returns:
             A tuple of (dissipation, resonance_frequency). Arrays will be the
@@ -6334,7 +6342,7 @@ class AnalyzeProcess(QtWidgets.QWidget):
             return dissipation, resonance_frequency
 
         corrected_diss, corrected_rf = self._correct_drop_effect(
-            self.loaded_datapath, poi_vals, "process"
+            self.loaded_datapath, poi_vals, "process", operation=operation
         )
 
         if corrected_diss is not None:
@@ -7236,7 +7244,11 @@ class AnalyzeProcess(QtWidgets.QWidget):
             return Constants.default_diff_factor
 
     def _correct_drop_effect(
-        self, file_path: str, poi_vals: list, context: str = "process"
+        self,
+        file_path: str,
+        poi_vals: list,
+        context: str = "process",
+        operation: str = "unspecified",
     ) -> tuple:
         """
         Corrects the dissipation and resonance drop effect in the provided file.
@@ -7249,6 +7261,7 @@ class AnalyzeProcess(QtWidgets.QWidget):
             file_path (str): Path to the file containing the data to be corrected.
             poi_vals (list): List of points-of-interest passed from QModel or user-input.
             context (str): Indicate the context of the call. Values: 'process', 'worker'.
+            operation (str): Analysis stage that requested the correction (for debug).
 
         Returns:
             tuple or None: The corrected data if the correction is successful;
@@ -7303,6 +7316,18 @@ class AnalyzeProcess(QtWidgets.QWidget):
                         initial_diff_factor=diff_factor,
                         bounds=poi_vals,
                     )
+                region_bounds = (
+                    dec._left_bound["index"],
+                    dec._right_bound["index"],
+                )
+                Log.d(
+                    TAG,
+                    f"Drop effect correction dispatch: operation={operation}, "
+                    f"class={type(dec).__name__}, "
+                    f"version=V{drop_effect_correction_version}, "
+                    f"poi_bounds={poi_vals}, region_bounds={region_bounds}, "
+                    f"difference_factor={diff_factor}, file={file_path}",
+                )
                 Log.d(TAG, f"Loaded DropEffectCorrectionV{drop_effect_correction_version}")
                 corrected_data = dec.correct_drop_effects(
                     save_corrections=True if context == "worker" else False
@@ -7684,7 +7709,10 @@ class AnalyzerWorker(QtCore.QObject):
             canceled_diss, canceled_rf = None, None
             if self.parent.drop_effect_cancelation_checkbox.isChecked():
                 canceled_diss, canceled_rf = self.parent._correct_drop_effect(
-                    self.loaded_datapath, poi_vals, "worker"
+                    self.loaded_datapath,
+                    poi_vals,
+                    "worker",
+                    operation="analysis-worker",
                 )
                 if canceled_diss is not None:
                     dissipation = canceled_diss
