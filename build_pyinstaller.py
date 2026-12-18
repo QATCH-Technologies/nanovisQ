@@ -5,7 +5,7 @@ import sys
 import threading
 from colorama import init, Fore, Style
 from pathlib import Path
-from dateutil import parser
+from dateutil import parser as dateutil_parser
 
 # Files
 WARNING_LOG_FILE = "build_warnings.txt"
@@ -13,13 +13,15 @@ MAIN_LOG_FILE = "build_log.txt"
 
 init(autoreset=True)
 
-parser = argparse.ArgumentParser(description="Build PyInstaller output with warning tracking.")
-parser.add_argument(
+argument_parser = argparse.ArgumentParser(
+    description="Build PyInstaller output with warning tracking."
+)
+argument_parser.add_argument(
     "--ci",
     action="store_true",
     help="Skip interactive warning prompts and return PyInstaller failures to CI.",
 )
-args = parser.parse_args()
+args = argument_parser.parse_args()
 
 # all lists contain leader ("time(ms) levelname:")
 # leader must be removed before comparing values
@@ -46,7 +48,7 @@ if Path(WARNING_LOG_FILE).exists():
 
 def is_timestamp(string: str) -> bool:
     try:
-        parser.parse(string)
+        dateutil_parser.parse(string)
         return True
     except (ValueError, TypeError):
         return False

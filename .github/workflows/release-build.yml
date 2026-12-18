@@ -182,6 +182,33 @@ jobs:
         shell: powershell
         run: py -3.11 -m venv trunk\.venv
 
+      - name: Stage HIDAPI 0.14.0 for PyInstaller
+        shell: powershell
+        working-directory: trunk
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP "hidapi-0.14.0-win.zip"
+          $extract = Join-Path $env:RUNNER_TEMP "hidapi-0.14.0"
+          $url = "https://github.com/libusb/hidapi/releases/download/hidapi-0.14.0/hidapi-win.zip"
+          Invoke-WebRequest -Uri $url -OutFile $archive -ErrorAction Stop
+          $expectedHash = "25820993203ea04ff9c1e483f5f7b9d3642c210ee908cb00b8be872a12af11a7"
+          $actualHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualHash -ne $expectedHash) {
+            throw "HIDAPI release archive SHA256 mismatch."
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $extract -Force
+          $source = Join-Path $extract "x64"
+          $sourceDll = Join-Path $source "hidapi.dll"
+          if (-not (Test-Path -LiteralPath $sourceDll)) {
+            throw "The pinned HIDAPI release does not contain its x64 DLL."
+          }
+          $destination = "QATCH\.libs\hidapi"
+          New-Item -ItemType Directory -Path $destination -Force | Out-Null
+          Get-ChildItem -LiteralPath $source -File | Copy-Item -Destination $destination -Force
+          $stagedDll = Join-Path $destination "hidapi.dll"
+          if ((Get-Item -LiteralPath $stagedDll).VersionInfo.FileVersion -ne "0.14.0") {
+            throw "Staged HIDAPI DLL version does not match 0.14.0."
+          }
+
       - name: Build frozen application with build.bat
         id: app_build
         shell: powershell
