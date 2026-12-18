@@ -5,7 +5,7 @@ title Build QATCH nanovisQ software
 REM Sanity: check if venv exists (note: `%~dp0` will *always* end with a slash)
 if not exist "%~dp0.venv\Scripts\python.exe" (
     echo Virtual environment not found!
-    pause
+    if not defined GITHUB_ACTIONS pause
     exit /b 1
 )
 
@@ -20,12 +20,16 @@ REM NOTE: The above changes are "undone" by calling `deactivate.bat`
 
 REM clean any existing build folders to force a clean build process
 echo Clean
-rmdir /s dist
+if defined GITHUB_ACTIONS (
+    rmdir /s /q dist
+) else (
+    rmdir /s dist
+)
 
 REM abort process if user says "no"
 if exist "dist\" (
     echo Cleaning "dist" folder was canceled or failed. Cannot proceed.
-    pause
+    if not defined GITHUB_ACTIONS pause
     exit /b 1
 )
 
@@ -33,7 +37,7 @@ REM if user said yes, delete "build" folder quietly (no prompt)
 rmdir /s /q build >nul
 if exist "build\" (
     echo Cleaning "build" folder was canceled or failed. Cannot proceed.
-    pause
+    if not defined GITHUB_ACTIONS pause
     exit /b 1
 )
 
@@ -41,10 +45,13 @@ echo Build folders cleaned successfully.
 echo.
 
 py -m pip install --upgrade pip-tools pip setuptools wheel & REM pyinstaller --no-warn-script-location
+if defined GITHUB_ACTIONS if errorlevel 1 exit /b 1
 pip-sync requirements.txt requirements-dev.txt
+if defined GITHUB_ACTIONS if errorlevel 1 exit /b 1
 
 REM get location to '.venv' folder for current Python installation (if configured correctly)
 py -c "import sys; import os; print(os.path.dirname(os.path.dirname(sys.executable)))" > pypath.txt
+if defined GITHUB_ACTIONS if errorlevel 1 exit /b 1
 set /p PY_SCRIPTS=<pypath.txt
 del pypath.txt
 echo Path to PY scripts: %PY_SCRIPTS%
@@ -65,14 +72,23 @@ set "PYTHONHASHSEED=1"
 REM set SOURCE_DATE_EPOCH to guarantee a reproducible build checksum
 set SOURCE_DATE_EPOCH=
 py -c "from datetime import datetime; epoch = int((datetime.now() - datetime(1970, 1, 1, 4, 0, 0)).total_seconds()); epoch -= epoch %% (60*60*24); epoch += int(60*60*24/2); print(epoch)" > "source_date.txt"
+if defined GITHUB_ACTIONS if errorlevel 1 exit /b 1
 set /p SOURCE_DATE_EPOCH= <"source_date.txt"
 echo SOURCE_DATE_EPOCH = %SOURCE_DATE_EPOCH%
 
 set "TF_CPP_MIN_LOG_LEVEL=3" & REM HIDE TENSORFLOW MSGS
 make_data_db.py & REM create data\app.db base database for VisQ.AI
+if defined GITHUB_ACTIONS if errorlevel 1 exit /b 1
 make_version.py & REM modify version.rc to reflect current version
+if defined GITHUB_ACTIONS if errorlevel 1 exit /b 1
 make_clean.py & REM clean the working directory of build artifacts after making DB and version info
-build_pyinstaller.py & REM pyinstaller --log-level WARN "QATCH nanovisQ.spec"
+if defined GITHUB_ACTIONS if errorlevel 1 exit /b 1
+if defined GITHUB_ACTIONS (
+    build_pyinstaller.py --ci
+) else (
+    build_pyinstaller.py
+)
+if defined GITHUB_ACTIONS if errorlevel 1 exit /b 1
 REM PyInstaller --onedir --name "QATCH nanovisQ" --clean ^
 REM	--splash "QATCH\icons\qatch-splash.png" --noupx ^
 REM	--icon "QATCH\ui\favicon.ico" ^
@@ -86,6 +102,7 @@ for /f %%A in ('echo prompt $E^| cmd') DO SET "ESC=%%A"
 cd dist\QATCH nanovisQ
 set checksum=
 certutil -hashfile "QATCH nanovisQ.exe" MD5 | find /i /v "md5" | find /i /v "certutil" > "app.checksum"
+if defined GITHUB_ACTIONS if errorlevel 1 exit /b 1
 set /p checksum= <"app.checksum"
 echo Calculated MD5: %checksum%
 
@@ -95,7 +112,9 @@ REM move "app.checksum" "QATCH nanovisQ" >NUL & REM move to subdir
 cd ..\.. & REM back to "dev" folder
 
 xcopy /y "docs" "dist\QATCH nanovisQ\"
+if defined GITHUB_ACTIONS if errorlevel 1 exit /b 1
 echo F|xcopy /y "launch_exe.bat" "dist\QATCH nanovisQ\launch.bat" >NUL
+if defined GITHUB_ACTIONS if errorlevel 1 exit /b 1
 REM attrib +s +h  "dist\QATCH nanovisQ\launch.bat"
 
 REM All these (except for "docs" in the root) can be removed
@@ -111,7 +130,7 @@ REM for %%I in (.) do set folder=%%~nxI
 REM xcopy /y "*.hex" "..\dist\QATCH nanovisQ\%folder%\"
 REM xcopy /y "*.pdf" "..\dist\QATCH nanovisQ\%folder%\"
 
-pause
+if not defined GITHUB_ACTIONS pause
 
 REM Close the virtual environment
 deactivate

@@ -21,6 +21,11 @@ class QatchTagger:
         parser.add_argument(
             "--nightly", action="store_true", help="Set to build a nightly build"
         )
+        parser.add_argument(
+            "--ci",
+            action="store_true",
+            help="Push the version tag without prompting when run from a CI workflow.",
+        )
 
         # get arguments
         args = parser.parse_args()
@@ -332,6 +337,8 @@ class QatchTagger:
 
             if self.args.nightly:
                 push = "no"
+            elif self.args.ci:
+                push = "push"
             else:
                 push = input("Enter 'push' to tag now: ").lower()
             if push == "push":

@@ -1,0 +1,393 @@
+name: Release build
+run-name: Release ${{ inputs.software_version }} / ${{ inputs.firmware_version || inputs.software_version }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      software_version:
+        description: "Software release version (example: v2.7r16)"
+        required: true
+        type: string
+      firmware_version:
+        description: "Firmware version to bundle; defaults to the software version (example: v2.7r16)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nanovisq-release-build
+  cancel-in-progress: false
+
+jobs:
+  build-and-publish:
+    name: Build and publish restricted release
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      FORMULATION_CSV_SHARE_URL: ${{ secrets.FORMULATION_CSV_SHARE_URL }}
+      SW_VERSION: ${{ inputs.software_version }}
+      FW_VERSION: ${{ inputs.firmware_version || inputs.software_version }}
+      REPOSITORY: ${{ github.repository }}
+
+    steps:
+      - name: Validate release run and capture UTC date
+        id: metadata
+        shell: powershell
+        run: |
+          if ($env:GITHUB_REF -ne "refs/heads/main") {
+            throw "Run this workflow from the main branch."
+          }
+          if ([string]::IsNullOrWhiteSpace($env:FORMULATION_CSV_SHARE_URL)) {
+            throw "Configure the FORMULATION_CSV_SHARE_URL repository secret before running a release build."
+          }
+          $buildDate = [DateTime]::UtcNow.ToString("yyyy-MM-dd")
+          [IO.File]::AppendAllText(
+            $env:GITHUB_OUTPUT,
+            "build_date=$buildDate`n",
+            [Text.UTF8Encoding]::new($false)
+          )
+          Write-Host "::warning::Do not start this release build after midnight UTC. The updater compares the UTC date of release asset timestamps with app_date."
+          Write-Host "Release app_date: $buildDate (UTC)"
+
+      - name: Check out main as trunk
+        uses: actions/checkout@v6
+        with:
+          ref: main
+          path: trunk
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Install release-document tooling
+        id: install_document_tooling
+        shell: powershell
+        run: |
+          py -m pip install --upgrade pip
+          if ($LASTEXITCODE -ne 0) { throw "Could not upgrade pip." }
+          py -m pip install -r trunk\tools\requirements-release.txt
+          if ($LASTEXITCODE -ne 0) { throw "Could not install release-document requirements." }
+          choco install libreoffice-fresh --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "Could not install LibreOffice." }
+
+      - name: Reject an existing release tag
+        shell: powershell
+        run: |
+          $existingTag = git -C trunk ls-remote --tags origin "refs/tags/$env:SW_VERSION"
+          if ($LASTEXITCODE -ne 0) {
+            throw "Unable to check whether the release tag already exists."
+          }
+          if ($existingTag) {
+            throw "Tag $env:SW_VERSION already exists. Choose a new software version."
+          }
+
+      - name: Prepare release versions and firmware source folder
+        id: prepare_versions
+        shell: powershell
+        env:
+          BUILD_DATE: ${{ steps.metadata.outputs.build_date }}
+        run: |
+          py trunk\tools\prepare_release.py `
+            --root trunk `
+            --sw-version $env:SW_VERSION `
+            --fw-version $env:FW_VERSION `
+            --date $env:BUILD_DATE
+
+      - name: Export release workbook sheets to PDF
+        id: export_release_docs
+        shell: powershell
+        run: |
+          $soffice = (Get-Command soffice -ErrorAction SilentlyContinue).Source
+          if (-not $soffice) {
+            $soffice = "C:\Program Files\LibreOffice\program\soffice.exe"
+          }
+          if (-not (Test-Path $soffice)) {
+            throw "LibreOffice soffice.exe was not found after installation."
+          }
+          $pdfDirectory = Join-Path $env:RUNNER_TEMP "qatch-release-docs"
+          py trunk\tools\export_release_docs.py `
+            --workbook "trunk\QATCH Release Notes v2.7x.xlsx" `
+            --output-dir $pdfDirectory `
+            --soffice $soffice
+          py trunk\move_docs.py --from-path $pdfDirectory --to-path trunk --ci
+
+      - name: Download latest formulation CSV
+        id: download_csv
+        shell: powershell
+        run: |
+          $csvDirectory = Join-Path $env:USERPROFILE "QATCH Dropbox\QATCH Team Folder\Formulations ML\data\latest"
+          py trunk\tools\fetch_formulation_csv.py --destination-dir $csvDirectory
+
+      - name: Build firmware with PlatformIO
+        id: build_firmware
+        shell: powershell
+        run: |
+          py -m pip install platformio==6.1.18
+          if ($LASTEXITCODE -ne 0) {
+            throw "Could not install PlatformIO."
+          }
+          Push-Location trunk\QATCH_Q-1_FW_py_dev
+          try {
+            py -m platformio run -e teensy41
+            if ($LASTEXITCODE -ne 0) {
+              throw "PlatformIO firmware build failed."
+            }
+          }
+          finally {
+            Pop-Location
+          }
+          $firmwareFolder = "QATCH_Q-1_FW_py_$env:FW_VERSION"
+          $sourceHex = "trunk\QATCH_Q-1_FW_py_dev\.pio\build\teensy41\firmware.hex"
+          $destinationHex = "trunk\$firmwareFolder\$firmwareFolder.ino.TEENSY41.hex"
+          if (-not (Test-Path $sourceHex)) {
+            throw "PlatformIO did not produce the expected HEX: $sourceHex"
+          }
+          Copy-Item -LiteralPath $sourceHex -Destination $destinationHex -Force
+          if (-not (Test-Path $destinationHex)) {
+            throw "Firmware HEX was not copied to the versioned folder."
+          }
+
+      - name: Commit version and documentation changes to main
+        id: commit_release_inputs
+        shell: powershell
+        run: |
+          git -C trunk config user.name "github-actions[bot]"
+          git -C trunk config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C trunk add -- `
+            "QATCH/core/constants.py" `
+            "QATCH_Q-1_FW_py_dev/src/main.cpp" `
+            "QATCH_Q-1_FW_py_dev/docs/FW Change Control Doc.pdf" `
+            "QATCH/SW Change Control Doc.pdf" `
+            "docs"
+          if ($LASTEXITCODE -ne 0) {
+            throw "Could not stage version and documentation changes."
+          }
+          git -C trunk diff --cached --quiet
+          if ($LASTEXITCODE -ne 0) {
+            git -C trunk commit -m "Prepare nanovisQ $env:SW_VERSION release"
+            if ($LASTEXITCODE -ne 0) {
+              throw "Could not commit version and documentation changes."
+            }
+            git -C trunk push origin HEAD:main
+            if ($LASTEXITCODE -ne 0) {
+              throw "Could not push version and documentation changes to main."
+            }
+          }
+
+      - name: Set up Python build environment
+        shell: powershell
+        run: py -3.11 -m venv trunk\.venv
+
+      - name: Build frozen application with build.bat
+        id: app_build
+        shell: powershell
+        working-directory: trunk
+        run: |
+          $buildStartedUtc = [DateTime]::UtcNow
+          & $env:ComSpec /d /c "call build.bat"
+          if ($LASTEXITCODE -ne 0) {
+            throw "build.bat failed with exit code $LASTEXITCODE."
+          }
+          $application = "dist\QATCH nanovisQ\QATCH nanovisQ.exe"
+          $checksum = "dist\QATCH nanovisQ\app.checksum"
+          $database = "QATCH\VisQAI\assets\app.db"
+          if (-not (Test-Path $application) -or -not (Test-Path $checksum)) {
+            throw "build.bat did not produce the expected application and checksum."
+          }
+          if (-not (Test-Path $database) -or (Get-Item $database).LastWriteTimeUtc -lt $buildStartedUtc) {
+            throw "make_data_db.py did not regenerate the application database during this build."
+          }
+
+      - name: Commit generated build outputs to main
+        id: commit_build_outputs
+        shell: powershell
+        run: |
+          git -C trunk add -- `
+            "QATCH/VisQAI/assets/app.db" `
+            "build_log.txt" `
+            "build_warnings.txt" `
+            "version.rc" `
+            "source_date.txt"
+          if ($LASTEXITCODE -ne 0) {
+            throw "Could not stage generated build outputs."
+          }
+          git -C trunk diff --cached --quiet
+          if ($LASTEXITCODE -ne 0) {
+            git -C trunk commit -m "Update nanovisQ $env:SW_VERSION build outputs"
+            if ($LASTEXITCODE -ne 0) {
+              throw "Could not commit generated build outputs."
+            }
+            git -C trunk push origin HEAD:main
+            if ($LASTEXITCODE -ne 0) {
+              throw "Could not push generated build outputs to main."
+            }
+          }
+
+      - name: Package Python and EXE releases with make_tag.bat
+        id: package
+        shell: powershell
+        working-directory: trunk
+        env:
+          BUILD_DATE: ${{ steps.metadata.outputs.build_date }}
+        run: |
+          & .\make_tag.bat --ci
+          if ($LASTEXITCODE -ne 0) {
+            throw "make_tag.bat failed with exit code $LASTEXITCODE."
+          }
+          $tagName = "nanovisQ_SW_$env:SW_VERSION ($env:BUILD_DATE)"
+          $dist = Join-Path $env:GITHUB_WORKSPACE "tags\$tagName\dist"
+          $expected = @(
+            "nanovisQ_SW_$($env:SW_VERSION)_py.zip",
+            "nanovisQ_SW_$($env:SW_VERSION)_exe.zip",
+            "QATCH.installer.exe",
+            "installer.checksum",
+            "targets.csv",
+            "tags.txt"
+          )
+          foreach ($name in $expected) {
+            if (-not (Test-Path (Join-Path $dist $name))) {
+              throw "Tag packaging did not produce required release asset: $name"
+            }
+          }
+          $actualCount = (Get-ChildItem -LiteralPath $dist -File).Count
+          if ($actualCount -ne 6) {
+            throw "Expected exactly 6 release assets in $dist; found $actualCount."
+          }
+
+      - name: Commit tag metadata to main
+        id: commit_tag_metadata
+        shell: powershell
+        run: |
+          git -C trunk add -- "push_tag.bat" "tags.txt"
+          if ($LASTEXITCODE -ne 0) {
+            throw "Could not stage tag metadata."
+          }
+          git -C trunk diff --cached --quiet
+          if ($LASTEXITCODE -ne 0) {
+            git -C trunk commit -m "Update nanovisQ release tag metadata"
+            if ($LASTEXITCODE -ne 0) {
+              throw "Could not commit tag metadata."
+            }
+            git -C trunk push origin HEAD:main
+            if ($LASTEXITCODE -ne 0) {
+              throw "Could not push tag metadata to main."
+            }
+          }
+
+      - name: Publish restricted GitHub release
+        id: publish
+        shell: powershell
+        env:
+          BUILD_DATE: ${{ steps.metadata.outputs.build_date }}
+        run: |
+          $tagName = "nanovisQ_SW_$env:SW_VERSION ($env:BUILD_DATE)"
+          $dist = Join-Path $env:GITHUB_WORKSPACE "tags\$tagName\dist"
+          $assetPaths = Get-ChildItem -LiteralPath $dist -File | ForEach-Object { $_.FullName }
+          $notes = "Automated nanovisQ release build. Build date: $env:BUILD_DATE (UTC). Initially restricted to the configured test target."
+          $arguments = @(
+            "release", "create", $env:SW_VERSION,
+            "--repo", $env:REPOSITORY,
+            "--title", $tagName,
+            "--notes", $notes,
+            "--verify-tag"
+          ) + $assetPaths
+          & gh @arguments
+          if ($LASTEXITCODE -ne 0) {
+            throw "Could not publish the restricted GitHub release."
+          }
+
+      - name: Verify release timestamp against app_date
+        id: verify_date
+        shell: powershell
+        env:
+          BUILD_DATE: ${{ steps.metadata.outputs.build_date }}
+        run: |
+          py trunk\tools\verify_release_timestamp.py `
+            --repository $env:REPOSITORY `
+            --tag $env:SW_VERSION `
+            --expected-date $env:BUILD_DATE
+
+      - name: Create build report
+        if: always()
+        shell: powershell
+        env:
+          BUILD_DATE: ${{ steps.metadata.outputs.build_date }}
+          METADATA_RESULT: ${{ steps.metadata.outcome }}
+          TOOLING_RESULT: ${{ steps.install_document_tooling.outcome }}
+          VERSION_RESULT: ${{ steps.prepare_versions.outcome }}
+          DOCS_RESULT: ${{ steps.export_release_docs.outcome }}
+          CSV_RESULT: ${{ steps.download_csv.outcome }}
+          FIRMWARE_BUILD_RESULT: ${{ steps.build_firmware.outcome }}
+          RELEASE_INPUT_COMMIT_RESULT: ${{ steps.commit_release_inputs.outcome }}
+          APP_RESULT: ${{ steps.app_build.outcome }}
+          BUILD_OUTPUT_COMMIT_RESULT: ${{ steps.commit_build_outputs.outcome }}
+          PACKAGE_RESULT: ${{ steps.package.outcome }}
+          TAG_METADATA_COMMIT_RESULT: ${{ steps.commit_tag_metadata.outcome }}
+          PUBLISH_RESULT: ${{ steps.publish.outcome }}
+          TIMESTAMP_RESULT: ${{ steps.verify_date.outcome }}
+        run: |
+          $report = Join-Path $env:GITHUB_WORKSPACE "release-build-report.txt"
+          $buildLog = Join-Path $env:GITHUB_WORKSPACE "trunk\build_log.txt"
+          $warningCount = 0
+          $errorCount = 0
+          if (Test-Path $buildLog) {
+            $warningCount = @(Select-String -Path $buildLog -Pattern "\bWARNING\b").Count
+            $errorCount = @(Select-String -Path $buildLog -Pattern "\bERROR\b").Count
+          }
+          $tagName = "nanovisQ_SW_$env:SW_VERSION ($env:BUILD_DATE)"
+          $dist = Join-Path $env:GITHUB_WORKSPACE "tags\$tagName\dist"
+          $assetNames = @()
+          if (Test-Path $dist) {
+            $assetNames = @(Get-ChildItem -LiteralPath $dist -File | Select-Object -ExpandProperty Name)
+          }
+          $lines = @(
+            "nanovisQ release build report",
+            "Software version: $env:SW_VERSION",
+            "Firmware version: $env:FW_VERSION",
+            "Build date (UTC): $env:BUILD_DATE",
+            "Date policy: existing updater timestamp comparison; activation blocked on mismatch.",
+            "Warning: do not start a release build after midnight UTC.",
+            "",
+            "Step outcomes:",
+            "Metadata: $env:METADATA_RESULT",
+            "Tooling setup: $env:TOOLING_RESULT",
+            "Version preparation: $env:VERSION_RESULT",
+            "Documentation: $env:DOCS_RESULT",
+            "Formulation CSV: $env:CSV_RESULT",
+            "Firmware compilation: $env:FIRMWARE_BUILD_RESULT",
+            "Version/documentation commit: $env:RELEASE_INPUT_COMMIT_RESULT",
+            "Application build: $env:APP_RESULT",
+            "Build-output commit: $env:BUILD_OUTPUT_COMMIT_RESULT",
+            "Packaging: $env:PACKAGE_RESULT",
+            "Tag-metadata commit: $env:TAG_METADATA_COMMIT_RESULT",
+            "Release publication: $env:PUBLISH_RESULT",
+            "Release timestamp check: $env:TIMESTAMP_RESULT",
+            "",
+            "Build log warning lines: $warningCount",
+            "Build log error lines: $errorCount",
+            "Release assets created: $($assetNames -join ', ')",
+            "Review build_log.txt and build_warnings.txt before activating the release."
+          )
+          [IO.File]::WriteAllLines($report, $lines, [Text.UTF8Encoding]::new($false))
+          [IO.File]::AppendAllText(
+            $env:GITHUB_STEP_SUMMARY,
+            (($lines -join "`n") + "`n"),
+            [Text.UTF8Encoding]::new($false)
+          )
+
+      - name: Upload build report and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: nanovisQ-release-build-report-${{ github.run_id }}
+          path: |
+            release-build-report.txt
+            trunk/build_log.txt
+            trunk/build_warnings.txt
+            tags/nanovisQ_SW_${{ inputs.software_version }} (${{ steps.metadata.outputs.build_date }})/dist/*
+          if-no-files-found: warn
+          retention-days: 30

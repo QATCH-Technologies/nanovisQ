@@ -1,0 +1,85 @@
+name: Activate tested nanovisQ release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Software version tag to activate after testing (example: v2.7r16)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  activate:
+    name: Set release targets to ALL
+    runs-on: windows-latest
+    # Configure this environment with required reviewers in repository settings.
+    environment: release-activation
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPOSITORY: ${{ github.repository }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
+    steps:
+      - name: Check out release timestamp validator
+        uses: actions/checkout@v6
+        with:
+          ref: main
+          path: trunk
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Validate and download release targets
+        shell: powershell
+        run: |
+          if ($env:RELEASE_TAG -notmatch '^v\d+\.\d+[br]\d+$') {
+            throw "Release tag must use the format v<major>.<minor>b<number> or v<major>.<minor>r<number>."
+          }
+          $releaseName = & gh release view $env:RELEASE_TAG --repo $env:REPOSITORY --json name --jq .name
+          if ($LASTEXITCODE -ne 0 -or $releaseName -notmatch '\((\d{4}-\d{2}-\d{2})\)$') {
+            throw "Could not read the UTC build date from the release title."
+          }
+          $releaseDate = $Matches[1]
+          py trunk\tools\verify_release_timestamp.py `
+            --repository $env:REPOSITORY `
+            --tag $env:RELEASE_TAG `
+            --expected-date $releaseDate
+          if ($LASTEXITCODE -ne 0) {
+            throw "Release asset timestamp does not match app_date; refusing activation."
+          }
+          $targetDirectory = Join-Path $env:RUNNER_TEMP "qatch-release-targets"
+          New-Item -ItemType Directory -Path $targetDirectory -Force | Out-Null
+          & gh release download $env:RELEASE_TAG --repo $env:REPOSITORY --pattern targets.csv --dir $targetDirectory
+          if ($LASTEXITCODE -ne 0) {
+            throw "Could not download targets.csv for release $env:RELEASE_TAG."
+          }
+          $targets = Join-Path $targetDirectory "targets.csv"
+          if (-not (Test-Path $targets)) {
+            throw "Release $env:RELEASE_TAG does not contain targets.csv."
+          }
+          $currentTargets = [IO.File]::ReadAllText($targets).Trim()
+          if ($currentTargets -eq "ALL") {
+            throw "Release $env:RELEASE_TAG is already activated."
+          }
+          if ([string]::IsNullOrWhiteSpace($currentTargets)) {
+            throw "Release $env:RELEASE_TAG has an empty targets.csv; refusing activation."
+          }
+          [IO.File]::WriteAllText($targets, "ALL", [Text.Encoding]::ASCII)
+          [IO.File]::AppendAllText(
+            $env:GITHUB_ENV,
+            "TARGETS_FILE=$targets`n",
+            [Text.UTF8Encoding]::new($false)
+          )
+
+      - name: Activate release for all updater clients
+        shell: powershell
+        run: |
+          & gh release upload $env:RELEASE_TAG $env:TARGETS_FILE --repo $env:REPOSITORY --clobber
+          if ($LASTEXITCODE -ne 0) {
+            throw "Could not update targets.csv for release $env:RELEASE_TAG."
+          }
+          Write-Host "Release $env:RELEASE_TAG is now active for all updater clients."

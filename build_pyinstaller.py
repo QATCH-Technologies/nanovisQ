@@ -1,3 +1,4 @@
+import argparse
 import subprocess
 import logging
 import sys
@@ -11,6 +12,14 @@ WARNING_LOG_FILE = "build_warnings.txt"
 MAIN_LOG_FILE = "build_log.txt"
 
 init(autoreset=True)
+
+parser = argparse.ArgumentParser(description="Build PyInstaller output with warning tracking.")
+parser.add_argument(
+    "--ci",
+    action="store_true",
+    help="Skip interactive warning prompts and return PyInstaller failures to CI.",
+)
+args = parser.parse_args()
 
 # all lists contain leader ("time(ms) levelname:")
 # leader must be removed before comparing values
@@ -144,13 +153,20 @@ def run_and_log(command):
         t.start()
     for t in threads:
         t.join()
-    process.wait()
+    return process.wait()
 
 
 # Main usage
-run_and_log(['pyinstaller',
-             '--log-level', logging.getLevelName(logging.INFO),
-             'QATCH nanovisQ.spec'])
+pyinstaller_returncode = run_and_log(
+    [
+        "pyinstaller",
+        "--log-level",
+        logging.getLevelName(logging.INFO),
+        "QATCH nanovisQ.spec",
+    ]
+)
+if args.ci and pyinstaller_returncode:
+    raise SystemExit(pyinstaller_returncode)
 
 # Calculate missing warnings (if any)
 all_same = len(previous_warnings) == len(seen_warnings) \
@@ -171,25 +187,25 @@ else:
             missing_warnings.append(warning)
 
 # Log new warnings at end (if any)
-if len(new_warnings):
+if len(new_warnings) and not args.ci:
     logger.error("New warnings/errors encountered:")
     for warning in new_warnings:
         logger.error(warning)
 
 # Log missing warnings at end (if any)
-if len(missing_warnings):
+if len(missing_warnings) and not args.ci:
     logger.error("Missing warnings/errors encountered:")
     for warning in missing_warnings:
         logger.error(warning)
 
 # Ask what to do about new warnings (if any)
-if len(new_warnings):
+if len(new_warnings) and not args.ci:
     if input(
             "Should new entries be added to the list of acceptable warnings (Y/N)? ").upper() == "Y":
         merged_warnings.extend(new_warnings)
 
 # Ask what to do about missing warnings (if any)
-if len(missing_warnings):
+if len(missing_warnings) and not args.ci:
     if input(
             "Should missing entries be removed to the list of acceptable warnings (Y/N)? ").upper() == "Y":
         for missing in missing_warnings:
