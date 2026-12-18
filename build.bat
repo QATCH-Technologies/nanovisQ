@@ -77,14 +77,26 @@ set /p SOURCE_DATE_EPOCH= <"source_date.txt"
 echo SOURCE_DATE_EPOCH = %SOURCE_DATE_EPOCH%
 
 set "TF_CPP_MIN_LOG_LEVEL=3" & REM HIDE TENSORFLOW MSGS
-make_data_db.py & REM create data\app.db base database for VisQ.AI
-if defined GITHUB_ACTIONS if errorlevel 1 exit /b 1
-make_version.py & REM modify version.rc to reflect current version
-if defined GITHUB_ACTIONS if errorlevel 1 exit /b 1
-make_clean.py & REM clean the working directory of build artifacts after making DB and version info
+if defined GITHUB_ACTIONS (
+    "%VIRTUAL_ENV%\Scripts\python.exe" make_data_db.py
+) else (
+    make_data_db.py
+)
 if defined GITHUB_ACTIONS if errorlevel 1 exit /b 1
 if defined GITHUB_ACTIONS (
-    build_pyinstaller.py --ci
+    "%VIRTUAL_ENV%\Scripts\python.exe" make_version.py
+) else (
+    make_version.py
+)
+if defined GITHUB_ACTIONS if errorlevel 1 exit /b 1
+if defined GITHUB_ACTIONS (
+    "%VIRTUAL_ENV%\Scripts\python.exe" make_clean.py
+) else (
+    make_clean.py
+)
+if defined GITHUB_ACTIONS if errorlevel 1 exit /b 1
+if defined GITHUB_ACTIONS (
+    "%VIRTUAL_ENV%\Scripts\python.exe" build_pyinstaller.py --ci
 ) else (
     build_pyinstaller.py
 )

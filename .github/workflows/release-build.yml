@@ -187,6 +187,10 @@ jobs:
         shell: powershell
         working-directory: trunk
         run: |
+          $buildLog = Join-Path (Get-Location) "build_log.txt"
+          if (Test-Path -LiteralPath $buildLog) {
+            Remove-Item -LiteralPath $buildLog -Force
+          }
           $buildStartedUtc = [DateTime]::UtcNow
           & $env:ComSpec /d /c "call build.bat"
           if ($LASTEXITCODE -ne 0) {
