@@ -114,7 +114,8 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=['QATCH.nightly'], # ['pyqtgraph.opengl'],
+    # TensorFlow fallback is disabled; QATCH does not use Ultralytics' Polars exports.
+    excludes=['QATCH.nightly', 'tensorflow', 'polars'],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
     cipher=block_cipher,
