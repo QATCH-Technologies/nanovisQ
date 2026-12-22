@@ -1,4 +1,5 @@
 import argparse
+import shutil
 import subprocess
 import logging
 import sys
@@ -158,12 +159,19 @@ def run_and_log(command):
     return process.wait()
 
 
+if args.ci:
+    upx_path = shutil.which("upx")
+    if not upx_path:
+        raise RuntimeError("UPX was not found on PATH; refusing to build without compression.")
+    logger.info("UPX found for PyInstaller: %s", upx_path)
+
+
 # Main usage
 pyinstaller_returncode = run_and_log(
     [
         "pyinstaller",
         "--log-level",
-        logging.getLevelName(logging.INFO),
+        logging.getLevelName(logging.DEBUG if args.ci else logging.INFO),
         "QATCH nanovisQ.spec",
     ]
 )
