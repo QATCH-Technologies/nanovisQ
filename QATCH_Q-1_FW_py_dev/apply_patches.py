@@ -37,7 +37,7 @@ if not isfile(patchflag_path):
         assert isfile(original_file) and isfile(patched_file)
 
         if use_gnu_patch:
-            ci_patch_file = Path(__file__).resolve().parent / "patches" / patch
+            ci_patch_file = Path(patched_file).resolve()
             result = subprocess.run(
                 [
                     _find_patch_executable(),
