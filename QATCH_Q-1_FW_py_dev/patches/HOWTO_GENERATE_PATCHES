@@ -7,3 +7,7 @@ Using Beyond Compare 4:
 	Output Options: Plain text
 	Click "Copy to Clipboard"
 3. Paste DIFF to "patches\usb_xxx.patch" file
+
+GitHub Actions applies these normal-diff patch files with Git for Windows' patch.exe
+when QATCH_PATCH_USE_GNU=1 is set for the PlatformIO run. Leave that flag unset
+for local builds; apply_patches.py will continue using Beyond Compare 4.

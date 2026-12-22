@@ -125,6 +125,8 @@ jobs:
       - name: Build firmware with PlatformIO
         id: build_firmware
         shell: powershell
+        env:
+          QATCH_PATCH_USE_GNU: "1"
         run: |
           py -m pip install platformio==6.1.18
           if ($LASTEXITCODE -ne 0) {
