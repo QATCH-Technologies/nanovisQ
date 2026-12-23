@@ -91,3 +91,36 @@ jobs:
             throw "Could not update targets.csv for release $env:RELEASE_TAG."
           }
           Write-Host "Release $env:RELEASE_TAG is now active for all updater clients."
+
+      - name: Update release description
+        shell: powershell
+        run: |
+          $releaseBody = [string](& gh release view $env:RELEASE_TAG --repo $env:REPOSITORY --json body --jq .body)
+          if ($LASTEXITCODE -ne 0) {
+            throw "Could not read the description for release $env:RELEASE_TAG."
+          }
+          $restrictedNote = "Initially restricted to the configured test target."
+          $activationMessage = "Release $env:RELEASE_TAG is now active for all updater clients."
+          if ($releaseBody.Contains($restrictedNote)) {
+            $updatedBody = $releaseBody.Replace($restrictedNote, $activationMessage)
+            $notesFile = Join-Path $env:RUNNER_TEMP ("release-notes-" + [guid]::NewGuid().ToString("N") + ".md")
+            try {
+              [IO.File]::WriteAllText($notesFile, $updatedBody, [Text.UTF8Encoding]::new($false))
+              & gh release edit $env:RELEASE_TAG --repo $env:REPOSITORY --notes-file $notesFile
+              if ($LASTEXITCODE -ne 0) {
+                throw "Could not update the description for release $env:RELEASE_TAG."
+              }
+            }
+            finally {
+              if (Test-Path -LiteralPath $notesFile) {
+                Remove-Item -LiteralPath $notesFile
+              }
+            }
+            Write-Host "Updated release description: $activationMessage"
+          }
+          elseif ($releaseBody.Contains($activationMessage)) {
+            Write-Host "Release description already reflects activation for $env:RELEASE_TAG."
+          }
+          else {
+            throw "Release $env:RELEASE_TAG does not contain the expected restricted-target note; refusing to replace its description."
+          }
