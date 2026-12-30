@@ -7,7 +7,12 @@ import shutil
 import argparse
 
 
-EXCLUDED_FIRMWARE_DOCS = {"Serial Communication Protocol.md", "workflows"}
+EXCLUDED_FIRMWARE_ROOT_DOCS = {
+    "Serial Communication Protocol.md",
+    "quad-measurement-messaging-workflow.png",
+    "multiplex-flux-messaging-workflow.png",
+}
+EXCLUDED_FIRMWARE_NESTED_DOCS = {"Serial Communication Protocol.md", "workflows"}
 EXCLUDED_FIRMWARE_README_SECTIONS = {
     "## Serial Protocol Reference",
     "## Additional Supporting documentation",
@@ -16,11 +21,13 @@ EXCLUDED_FIRMWARE_README_SECTIONS = {
 
 def ignore_firmware_release_docs(directory, names):
     directory_path = os.path.normcase(os.path.abspath(directory))
-    if os.path.basename(directory_path) != "docs":
-        return set()
-    firmware_directory = os.path.basename(os.path.dirname(directory_path))
-    if firmware_directory.casefold().startswith("qatch_q-1_fw_py_"):
-        return EXCLUDED_FIRMWARE_DOCS.intersection(names)
+    directory_name = os.path.basename(directory_path).casefold()
+    if directory_name.startswith("qatch_q-1_fw_py_"):
+        return EXCLUDED_FIRMWARE_ROOT_DOCS.intersection(names)
+    if directory_name == "docs":
+        firmware_directory = os.path.basename(os.path.dirname(directory_path))
+        if firmware_directory.casefold().startswith("qatch_q-1_fw_py_"):
+            return EXCLUDED_FIRMWARE_NESTED_DOCS.intersection(names)
     return set()
 
 
@@ -228,8 +235,12 @@ class QatchTagger:
                     logging.debug(f"Removing Formulation CSV from tag: {formula_csv}")
                     os.remove(formula_csv)
 
-            firmware_docs_path = os.path.join(path_to_tag, keepers[2], "docs")
-            strip_firmware_release_readme_sections(firmware_docs_path)
+            firmware_path = os.path.join(path_to_tag, keepers[2])
+            for firmware_docs_path in (
+                firmware_path,
+                os.path.join(firmware_path, "docs"),
+            ):
+                strip_firmware_release_readme_sections(firmware_docs_path)
 
         except Exception as e:
             logging.error(e)
