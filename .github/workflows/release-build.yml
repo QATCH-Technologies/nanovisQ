@@ -14,6 +14,7 @@ on:
         type: string
 
 permissions:
+  actions: write
   contents: write
 
 concurrency:
@@ -453,3 +454,21 @@ jobs:
             tags/nanovisQ_SW_${{ inputs.software_version }} (${{ steps.metadata.outputs.build_date }})/dist/*
           if-no-files-found: warn
           retention-days: 30
+
+      - name: Request release activation review
+        if: success()
+        shell: powershell
+        run: |
+          $releaseTag = ([string]$env:SW_VERSION).Trim()
+          if ($releaseTag -notmatch '^v\d+\.\d+[br]\d+$') {
+            throw "Cannot request activation for invalid software tag '$releaseTag'."
+          }
+          Write-Host "Dispatching activation review for release tag [$releaseTag]."
+          & gh workflow run activate-release.yml `
+            --repo $env:REPOSITORY `
+            --ref main `
+            --raw-field "release_tag=$releaseTag"
+          if ($LASTEXITCODE -ne 0) {
+            throw "Could not dispatch the release activation workflow for $releaseTag."
+          }
+          Write-Host "Activation review requested for $releaseTag. The release-activation environment will require reviewer approval."
