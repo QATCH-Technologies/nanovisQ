@@ -44,8 +44,8 @@ class Constants:
     # APPLICATION parameters #
     ##########################
     app_title = "QATCH nanovisQ Real-Time GUI"
-    app_version = "v2.7r15"
-    app_date = "2026-12-15"
+    app_version = "v2.7b18"
+    app_date = "2026-12-22"
     app_sources = ["Calibration Qatch Q-1 Device", "Measurement Qatch Q-1 Device"]
     app_publisher = "QATCH"
     app_name = "nanovisQ"
@@ -54,7 +54,7 @@ class Constants:
     ########################
     # RECOMMENDED firmware #
     ########################
-    best_fw_version = app_version  # may specify an exact version if needed
+    best_fw_version = "v2.7b18"  # may specify an exact version if needed
     do_legacy_updates = (
         False  # only use on FW v2.5b23 or older; will break newer devices!
     )
@@ -449,7 +449,7 @@ class Constants:
     QModel6_predict = True
     QModel4_predict = True
     ModelData_predict = True
-    TensorFlow_predict = True
+    TensorFlow_predict = False
     # NOTE: If multiple models are enabled, they will be run
     # in the same priority order as they are listed above.
     # In general, the first model to return a valid result will

@@ -7,8 +7,8 @@ so both model generations can be imported side by side):
     from QATCH.QModel.models.qmodel_v7 import QModelV7, QModelV7Config
 """
 
-__version__ = "7.1.2"
-__release__ = "2026-10-26"
+__version__ = "7.1.3"
+__release__ = "2026-12-30"
 
 try:
     from .v7_yolo import (
