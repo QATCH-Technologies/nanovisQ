@@ -7,6 +7,44 @@ import shutil
 import argparse
 
 
+EXCLUDED_FIRMWARE_DOCS = {"Serial Communication Protocol.md", "workflows"}
+EXCLUDED_FIRMWARE_README_SECTIONS = {
+    "## Serial Protocol Reference",
+    "## Additional Supporting documentation",
+}
+
+
+def ignore_firmware_release_docs(directory, names):
+    directory_path = os.path.normcase(os.path.abspath(directory))
+    if os.path.basename(directory_path) != "docs":
+        return set()
+    firmware_directory = os.path.basename(os.path.dirname(directory_path))
+    if firmware_directory.casefold().startswith("qatch_q-1_fw_py_"):
+        return EXCLUDED_FIRMWARE_DOCS.intersection(names)
+    return set()
+
+
+def strip_firmware_release_readme_sections(docs_directory):
+    readme_path = os.path.join(docs_directory, "README.md")
+    if not os.path.isfile(readme_path):
+        return
+
+    with open(readme_path, "r", encoding="utf-8", newline="") as readme:
+        lines = readme.readlines()
+
+    filtered_lines = []
+    skip_section = False
+    for line in lines:
+        if line.startswith("## "):
+            skip_section = line.strip() in EXCLUDED_FIRMWARE_README_SECTIONS
+        if not skip_section:
+            filtered_lines.append(line)
+
+    if filtered_lines != lines:
+        with open(readme_path, "w", encoding="utf-8", newline="") as readme:
+            readme.writelines(filtered_lines)
+
+
 class QatchTagger:
 
     def __init__(self):
@@ -88,7 +126,7 @@ class QatchTagger:
                 src = os.path.join(path_to_trunk, f)
                 dst = os.path.join(path_to_tag, f)
                 if os.path.isdir(src):
-                    shutil.copytree(src, dst)
+                    shutil.copytree(src, dst, ignore=ignore_firmware_release_docs)
                 else:
                     shutil.copy2(src, dst)
 
@@ -189,6 +227,9 @@ class QatchTagger:
                     formula_csv = os.path.join(assets_path, filename)
                     logging.debug(f"Removing Formulation CSV from tag: {formula_csv}")
                     os.remove(formula_csv)
+
+            firmware_docs_path = os.path.join(path_to_tag, keepers[2], "docs")
+            strip_firmware_release_readme_sections(firmware_docs_path)
 
         except Exception as e:
             logging.error(e)
